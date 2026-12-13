@@ -4,10 +4,12 @@ Design bead necklaces and bracelets on screen before you string them. Choose bea
 
 It's a cross-platform Rust rewrite of the 2013 Visual Basic program *Bunch-a-Beads Pattern Design Pro*, and runs on Windows, Linux and macOS.
 
+> **This is a fork.** Bunch-a-Beads is written by David Bunch: the original project is [geodave810/BunchABeadsRs](https://github.com/geodave810/BunchABeadsRs). This fork ([aronkoczka-prog/BunchABeadsRs](https://github.com/aronkoczka-prog/BunchABeadsRs)) adds a **Chain Links** tab for designing your own wire chain links and making them into chains, watch straps and layered necklaces or bracelets. It is not the original project and isn't endorsed by its author. Everything else is David Bunch's work, used under its MIT licence (see [License](#license)). The downloads and the web version below are the original's and don't include the Chain Links tab; to try it, build this fork yourself (see *Building it yourself*).
+
 ![Bunch-a-Beads Pattern Designer](images/BunchABeadsRs_cover.jpg)
 
 ## Download
-Ready-to-run downloads for Windows, Linux and macOS are on the [**Releases**](../../releases) page. Each one holds the program and a `BAB_library` folder of sample beads, clasps, crimps, pendants and designs.
+Ready-to-run downloads for Windows, Linux and macOS (the original program, without Chain Links) are on the [**Releases**](https://github.com/geodave810/BunchABeadsRs/releases) page of the original project. Each one holds the program and a `BAB_library` folder of sample beads, clasps, crimps, pendants and designs.
 
 1. Unzip it anywhere and run `BunchABeads` (Windows: `BunchABeads.exe`). Windows may say "Windows protected your PC" because the program isn't signed: click **More info > Run anyway**. On a Mac, right-click it and choose **Open** the first time.
 2. On the **Bead & Clasp Folders** tab, choose `BAB_library` as the **Main Folder**.
@@ -413,9 +415,9 @@ This project is released as open source and free to use.
 If you find it useful and would like to support continued development,
 documentation, and future improvements, you can:
 
-☕ **Buy me a coffee:** <https://buymeacoffee.com/geodave>
+☕ **Buy me a coffee:** <https://buymeacoffee.com/geodave> (this is the original author's page, for the original program)
 
 Support is entirely optional, but always appreciated.
 
 ## License
-MIT, see `LICENSE`. Copyright (c) 2013-2026 David Bunch.
+MIT, see `LICENSE`. Copyright (c) 2013-2026 David Bunch. The additions in this fork (the Chain Links tab) are released under the same MIT licence.
