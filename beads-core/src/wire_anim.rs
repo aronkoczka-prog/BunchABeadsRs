@@ -743,6 +743,7 @@ pub enum Anim {
     Part(PathAnimation),
     Stone(crate::stone::StoneAnimation),
     Ring(crate::ring::RingAnimation),
+    Links(crate::linkanim::LinksAnimation),
 }
 
 impl Anim {
@@ -752,6 +753,7 @@ impl Anim {
             Anim::Part(a) => a.secs(),
             Anim::Stone(a) => a.secs.clone(),
             Anim::Ring(a) => a.secs(),
+            Anim::Links(a) => a.secs(),
         }
     }
     /// The step captions, in order.
@@ -761,6 +763,7 @@ impl Anim {
             Anim::Part(a) => a.steps.iter().map(|s| s.caption.clone()).collect(),
             Anim::Stone(a) => a.captions.clone(),
             Anim::Ring(a) => a.captions.clone(),
+            Anim::Links(a) => a.captions.clone(),
         }
     }
     pub fn duration(&self) -> f64 {
@@ -784,6 +787,7 @@ impl Anim {
             Anim::Part(a) => a.frame(t),
             Anim::Stone(a) => a.frame(t),
             Anim::Ring(a) => a.frame(t),
+            Anim::Links(a) => a.frame(t),
         }
     }
     pub fn bounds(&self) -> (f64, f64, f64, f64) {
@@ -792,6 +796,7 @@ impl Anim {
             Anim::Part(a) => a.bounds(),
             Anim::Stone(a) => a.bounds(),
             Anim::Ring(a) => a.bounds(),
+            Anim::Links(a) => a.bounds(),
         }
     }
 }

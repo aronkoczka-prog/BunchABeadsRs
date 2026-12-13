@@ -14,6 +14,7 @@ use beads_core::design::{
     WIRE_EXTRA_INCHES,
 };
 use beads_core::design_file::{self, SavedDesign};
+use beads_core::linkanim::LinksAnimation;
 use beads_core::inventory::{self, CostLine, Inventory, Stock};
 use beads_core::manual::{ManualDesign, ManualItem};
 use beads_core::pattern::{arrange_random, arrange_symmetric, auto_random, auto_symmetric, move_item};
@@ -93,9 +94,10 @@ enum Tab {
     WireParts,
     Stone,
     Rings,
+    Links,
 }
 
-const TABS: [(Tab, &str); 16] = [
+const TABS: [(Tab, &str); 17] = [
     (Tab::Main, "Main"),
     (Tab::EditPatterns, "Edit Patterns"),
     (Tab::Circular, "Circular Design"),
@@ -112,7 +114,10 @@ const TABS: [(Tab, &str); 16] = [
     (Tab::WireParts, "Wire Parts"),
     (Tab::Stone, "Stone Wraps"),
     (Tab::Rings, "Rings & Bangles"),
+    (Tab::Links, "Chain Links"),
 ];
+
+mod links_tab;
 
 /// How the Rings & Bangles picture is first turned: from above and to one side.
 const RING_VIEW: View3d = View3d { yaw: 0.55, pitch: -0.5 };
@@ -126,6 +131,8 @@ enum AnimSource {
     Stone,
     /// The Rings & Bangles tab's ring.
     Ring,
+    /// The Chain Links tab's chain, strap or layers.
+    Links,
 }
 
 /// The Wire Parts tab's list: every component (in its groups), then the two loops.
@@ -143,6 +150,7 @@ fn source_group(src: AnimSource) -> &'static str {
         AnimSource::Loop(_) => "Loops (every link)",
         AnimSource::Stone => "Stone Wraps",
         AnimSource::Ring => "Rings & Bangles",
+        AnimSource::Links => "Chain Links",
     }
 }
 
@@ -433,6 +441,9 @@ pub struct BeadApp {
     wire: WireDesign,
     wire_path: PathBuf,
     wire_unsaved: bool,
+    /// Chain Links tab: the file it is kept in between runs, and what was last written to it.
+    links_path: PathBuf,
+    links_saved: String,
     /// Which link "+ Bead" buttons and the highlight refer to.
     wire_selected: usize,
     /// Chain view: hanging from its ends (else straight), and how far apart
@@ -466,6 +477,15 @@ pub struct BeadApp {
     /// The Turn it in 3D window shows the ring (else the stone wrap).
     turn_ring: bool,
     ring_cache: Option<(String, Scene3d)>,
+    /// Chain Links tab: the chain, how it is turned and zoomed, and its model (for these settings).
+    links: beads_core::linkchain::LinkChain,
+    links_view: View3d,
+    links_zoom: Zoom3d,
+    strap: beads_core::strap::Strap,
+    links_mode: links_tab::LinksMode,
+    layered: beads_core::layers::Layered,
+    links_worn: bool,
+    links_cache: Option<(String, Scene3d)>,
     ring_tex: Option<(StoneWrap, egui::TextureHandle)>,
     /// Wire Parts tab: the entry chosen in its list (index into `parts_list()`).
     parts_selected: usize,
@@ -605,6 +625,16 @@ impl BeadApp {
             ring_view: RING_VIEW,
             turn_ring: false,
             ring_cache: None,
+            links: Default::default(),
+            links_view: links_tab::LINKS_VIEW,
+            links_zoom: Zoom3d::FIT,
+            strap: Default::default(),
+            links_mode: Default::default(),
+            layered: Default::default(),
+            links_worn: false,
+            links_cache: None,
+            links_path: PathBuf::new(),
+            links_saved: String::new(),
             ring_tex: None,
             parts_selected: 0,
         };
@@ -628,6 +658,11 @@ impl BeadApp {
                     missing.join(", ")
                 );
             }
+        }
+        app.links_path = app.settings_path.with_file_name("LinkDesign.txt");
+        if let Ok(text) = platform::read_to_string(&app.links_path) {
+            app.apply_links_text(&text);
+            app.links_saved = app.links_text();
         }
         app.save_settings();
         app.draw_design();
@@ -5648,6 +5683,11 @@ impl BeadApp {
                         let a = RingAnimation::new(&self.wire.ring, self.wire.metal);
                         (a.frame(self.wire.ring.duration()), a.captions, String::new())
                     }
+                    AnimSource::Links => {
+                        // (Not in this list; the Chain Links tab starts its own.)
+                        let a = LinksAnimation::chain(&self.links);
+                        (a.frame(a.duration()), a.captions.clone(), String::new())
+                    }
                 };
                 ui.label(info);
                 ui.add_space(4.0);
@@ -7391,7 +7431,8 @@ impl BeadApp {
             w.toggle_mm,
             w.hook_bead(),
             w.stone
-        ) + &format!(" {:?}", w.ring);
+        ) + &format!(" {:?}", w.ring)
+            + &format!(" {:?} {:?} {:?} {:?}", self.links_mode, self.links, self.strap, self.layered);
         let stale = match &self.anim_cache {
             Some(c) => c.0 != key,
             None => true,
@@ -7402,6 +7443,11 @@ impl BeadApp {
                 AnimSource::Part(kind) => Anim::Part(PathAnimation::new(&w.part_in(kind, &self.catalog), w.metal)),
                 AnimSource::Stone => Anim::Stone(StoneAnimation::new(&w.stone, w.metal)),
                 AnimSource::Ring => Anim::Ring(RingAnimation::new(&w.ring, w.metal)),
+                AnimSource::Links => Anim::Links(match self.links_mode {
+                    links_tab::LinksMode::Chain => LinksAnimation::chain(&self.links),
+                    links_tab::LinksMode::Strap => LinksAnimation::strap(&self.strap),
+                    links_tab::LinksMode::Layers => LinksAnimation::layers(&self.layered),
+                }),
             };
             let bounds = anim.bounds();
             self.anim_cache = Some((key, anim, bounds));
@@ -7427,6 +7473,7 @@ impl BeadApp {
             AnimSource::Part(kind) => format!("Show Me How: {}", kind.label()),
             AnimSource::Stone => format!("Show Me How: {}", self.wire.stone.style.label().to_lowercase()),
             AnimSource::Ring => format!("Show Me How: {}", self.wire.ring.style.label().to_lowercase()),
+            AnimSource::Links => "Show Me How: chain links".to_string(),
         };
         let captions = anim.captions();
         let stone_tex = match self.anim_source {
@@ -7465,6 +7512,11 @@ impl BeadApp {
                         ui.label(
                             RichText::new("Uses the ring, bangle or cuff set on the Rings & Bangles tab. It turns round at the end.")
                                 .small(),
+                        );
+                    }
+                    AnimSource::Links => {
+                        ui.label(
+                            RichText::new("Uses the chain, watch strap or layers set on the Chain Links tab.").small(),
                         );
                     }
                     AnimSource::Stone => {
@@ -7948,6 +8000,7 @@ impl eframe::App for BeadApp {
                     self.maker_load_photo(path);
                 }
                 Pick::WireDesign => self.open_wire(&path),
+                Pick::LinkDesign => self.open_links(&path),
             }
         }
         self.frame_start = self.design.clone();
@@ -8063,6 +8116,7 @@ impl eframe::App for BeadApp {
             Tab::WireParts => self.wire_parts_tab(ui),
             Tab::Stone => self.stone_tab(ui),
             Tab::Rings => self.rings_tab(ui),
+            Tab::Links => self.links_tab(ui),
         };
         // Very small screens (phones): scroll around the page instead of squeezing it.
         let screen = ctx.screen_rect().size();
@@ -8917,6 +8971,7 @@ fn source_name(src: AnimSource) -> String {
         AnimSource::Loop(LoopStyle::Simple) => "Simple loop".into(),
         AnimSource::Stone => "Frame wrap".into(),
         AnimSource::Ring => "Ring, bangle or cuff".into(),
+        AnimSource::Links => "Chain links".into(),
     }
 }
 
