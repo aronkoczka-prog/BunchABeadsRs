@@ -3,6 +3,7 @@
 //! Everything is in millimetres: x to the right, y down, z towards you.
 
 pub mod bead;
+pub mod card;
 pub mod coil;
 pub mod design;
 pub mod library;

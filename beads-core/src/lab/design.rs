@@ -9,7 +9,7 @@ use super::coil::CoilPart;
 use super::library::Library;
 use super::ring::RingPart;
 use super::vec3::V3;
-pub use super::wire::{EndFeature, Mark, Node, WirePart};
+pub use super::wire::{EndFeature, Mark, MarkKind, Node, WirePart};
 use std::f64::consts::TAU;
 
 /// One part's shape.
