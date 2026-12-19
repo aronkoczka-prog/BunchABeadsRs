@@ -95,9 +95,10 @@ enum Tab {
     Stone,
     Rings,
     Links,
+    WireLab,
 }
 
-const TABS: [(Tab, &str); 17] = [
+const TABS: [(Tab, &str); 18] = [
     (Tab::Main, "Main"),
     (Tab::EditPatterns, "Edit Patterns"),
     (Tab::Circular, "Circular Design"),
@@ -115,8 +116,10 @@ const TABS: [(Tab, &str); 17] = [
     (Tab::Stone, "Stone Wraps"),
     (Tab::Rings, "Rings & Bangles"),
     (Tab::Links, "Chain Links"),
+    (Tab::WireLab, "Wire Lab"),
 ];
 
+mod lab_tab;
 mod links_tab;
 
 /// How the Rings & Bangles picture is first turned: from above and to one side.
@@ -483,6 +486,14 @@ pub struct BeadApp {
     links_zoom: Zoom3d,
     strap: beads_core::strap::Strap,
     links_mode: links_tab::LinksMode,
+    /// Wire Lab tab (preview): the library, the design shown, the part picked, which wire end the mm
+    /// are measured from, and how the finished part is turned and zoomed.
+    lab_lib: beads_core::lab::library::Library,
+    lab_design: beads_core::lab::design::Design,
+    lab_sel: usize,
+    lab_end: beads_core::lab::card::WireEnd,
+    lab_view: View3d,
+    lab_zoom: Zoom3d,
     layered: beads_core::layers::Layered,
     links_worn: bool,
     links_cache: Option<(String, Scene3d)>,
@@ -630,6 +641,12 @@ impl BeadApp {
             links_zoom: Zoom3d::FIT,
             strap: Default::default(),
             links_mode: Default::default(),
+            lab_lib: beads_core::lab::library::Library::default_set(),
+            lab_design: beads_core::lab::samples::barbed_link_steel(),
+            lab_sel: 0,
+            lab_end: beads_core::lab::card::WireEnd::Start,
+            lab_view: View3d { yaw: 0.5, pitch: -0.6 },
+            lab_zoom: Zoom3d::FIT,
             layered: Default::default(),
             links_worn: false,
             links_cache: None,
@@ -8117,6 +8134,7 @@ impl eframe::App for BeadApp {
             Tab::Stone => self.stone_tab(ui),
             Tab::Rings => self.rings_tab(ui),
             Tab::Links => self.links_tab(ui),
+            Tab::WireLab => self.lab_tab(ui),
         };
         // Very small screens (phones): scroll around the page instead of squeezing it.
         let screen = ctx.screen_rect().size();

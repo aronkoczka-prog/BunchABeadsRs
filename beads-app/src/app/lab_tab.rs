@@ -1,0 +1,376 @@
+//! The Wire Lab tab (preview): a design taken apart, part by part. Each part shows its wire
+//! straightened with the marks in mm, and beside it the finished part with the same numbers.
+//! Read only for now; the designer's own note is shown but never written by the program.
+
+use super::*;
+use beads_core::lab::card::{card, ruler_ticks, Card, WireEnd};
+use beads_core::lab::design::{Mark, MarkKind};
+
+const INK: Color32 = Color32::from_rgb(29, 27, 24);
+const WIRE: Color32 = Color32::from_rgb(181, 101, 29);
+const RED: Color32 = Color32::from_rgb(192, 57, 43);
+const BLUE: Color32 = Color32::from_rgb(45, 106, 159);
+const GREEN: Color32 = Color32::from_rgb(91, 138, 60);
+
+/// A length in mm with one decimal and a decimal comma.
+fn mm(x: f64) -> String {
+    format!("{x:.1}").replace('.', ",")
+}
+
+fn mark_colour(kind: &MarkKind) -> Color32 {
+    match kind {
+        MarkKind::Bend { .. } => RED,
+        MarkKind::Eye { .. } | MarkKind::Spiral { .. } | MarkKind::Coil { .. } => BLUE,
+        MarkKind::Tail => GREEN,
+    }
+}
+
+fn mark_name(kind: &MarkKind) -> &'static str {
+    match kind {
+        MarkKind::Bend { .. } => "Hajlítás",
+        MarkKind::Eye { .. } => "Hurok",
+        MarkKind::Spiral { .. } => "Spirál",
+        MarkKind::Coil { .. } => "Tekercs",
+        MarkKind::Tail => "Tüske",
+    }
+}
+
+/// The numbers of a mark, as data (no instructions).
+fn mark_data(m: &Mark) -> String {
+    match m.kind {
+        MarkKind::Bend {
+            angle_deg,
+            roll_deg,
+            radius,
+        } => {
+            format!("szög {angle_deg:.0}°, forgás {roll_deg:.0}°, sugár {}", mm(radius))
+        }
+        MarkKind::Eye { outer_d } => format!("külső Ø {}", mm(outer_d)),
+        MarkKind::Spiral { outer_d, turns } => format!("külső Ø {}, {turns} menet", mm(outer_d)),
+        MarkKind::Coil { turns } => format!("{turns} menet"),
+        MarkKind::Tail => String::new(),
+    }
+}
+
+/// A numbered disc.
+fn disc(painter: &egui::Painter, at: Pos2, n: usize, colour: Color32) {
+    painter.circle_filled(at, 10.0, colour);
+    painter.text(
+        at,
+        egui::Align2::CENTER_CENTER,
+        n.to_string(),
+        egui::FontId::proportional(12.0),
+        Color32::WHITE,
+    );
+}
+
+/// The straightened wire: a line with a ruler in mm from the wire's end, the marks above it
+/// numbered and their places below, and the hold (the wire left to hold it, trimmed at the end)
+/// shaded at both ends.
+fn paint_strip(painter: &egui::Painter, area: Rect, c: &Card) {
+    painter.rect_filled(area, 6.0, Color32::WHITE);
+    let font = |s: f32| egui::FontId::proportional(s);
+    let Some(cut) = c.cut_mm.filter(|v| *v > 0.0) else {
+        painter.text(
+            area.center(),
+            egui::Align2::CENTER_CENTER,
+            "Nincs drót ennél az alkatrésznél",
+            font(13.0),
+            INK,
+        );
+        return;
+    };
+    let pad = 28.0;
+    let x0 = area.left() + pad;
+    let k = ((area.width() - 2.0 * pad) as f64 / cut) as f32; // pixels to the mm
+    let x = |mm: f64| x0 + mm as f32 * k;
+    let y = area.center().y;
+    painter.text(
+        Pos2::new(area.left() + 10.0, area.top() + 14.0),
+        egui::Align2::LEFT_CENTER,
+        format!("Kiegyenesítve: {} mm (a ráhagyással együtt)", mm(cut)),
+        font(12.0),
+        INK,
+    );
+    // The hold at each end.
+    let hold = Color32::from_rgba_unmultiplied(192, 57, 43, 40);
+    for (a, b) in [(0.0, c.hold_mm), (cut - c.hold_mm, cut)] {
+        painter.rect_filled(
+            Rect::from_min_max(Pos2::new(x(a), y - 16.0), Pos2::new(x(b), y + 16.0)),
+            0.0,
+            hold,
+        );
+    }
+    painter.line_segment([Pos2::new(x(0.0), y), Pos2::new(x(cut), y)], Stroke::new(8.0_f32, WIRE));
+    // The ruler.
+    let ry = y + 30.0;
+    painter.line_segment(
+        [Pos2::new(x(0.0), ry), Pos2::new(x(cut), ry)],
+        Stroke::new(1.0_f32, INK),
+    );
+    for t in ruler_ticks(cut) {
+        if k < 3.0 && !t.major {
+            continue;
+        }
+        let h = if t.major { 9.0 } else { 5.0 };
+        painter.line_segment(
+            [Pos2::new(x(t.mm), ry), Pos2::new(x(t.mm), ry + h)],
+            Stroke::new(1.0_f32, INK),
+        );
+        if t.major {
+            painter.text(
+                Pos2::new(x(t.mm), ry + 20.0),
+                egui::Align2::CENTER_CENTER,
+                format!("{:.0}", t.mm),
+                font(10.0),
+                INK,
+            );
+        }
+    }
+    painter.text(
+        Pos2::new(x(cut) + 4.0, ry),
+        egui::Align2::LEFT_CENTER,
+        "mm",
+        font(10.0),
+        INK,
+    );
+    // The marks: a bar for a stretch, a numbered disc, and where it is.
+    for m in &c.marks {
+        let col = mark_colour(&m.kind);
+        let mid = (m.s + m.s_end) / 2.0;
+        if m.s_end - m.s > 0.05 {
+            let bar = Rect::from_min_max(Pos2::new(x(m.s), y - 14.0), Pos2::new(x(m.s_end), y - 8.0));
+            painter.rect_filled(
+                bar,
+                0.0,
+                Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 110),
+            );
+        }
+        painter.line_segment(
+            [Pos2::new(x(mid), y - 24.0), Pos2::new(x(mid), ry)],
+            Stroke::new(1.0_f32, col),
+        );
+        disc(painter, Pos2::new(x(mid), y - 36.0), m.n, col);
+        let place = if m.s_end - m.s > 0.05 {
+            format!("{}–{}", mm(m.s), mm(m.s_end))
+        } else {
+            mm(m.s)
+        };
+        painter.text(
+            Pos2::new(x(mid), ry + 38.0),
+            egui::Align2::CENTER_CENTER,
+            place,
+            font(11.0),
+            col,
+        );
+    }
+}
+
+/// The finished part as a picture to turn, fitted round its middle.
+fn card_scene(c: &Card) -> Scene3d {
+    let pts: Vec<[f64; 3]> = c
+        .tubes
+        .iter()
+        .flat_map(|t| t.pts.iter().copied())
+        .chain(c.beads.iter().map(|b| b.0))
+        .collect();
+    let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
+    for p in &pts {
+        for i in 0..3 {
+            lo[i] = lo[i].min(p[i]);
+            hi[i] = hi[i].max(p[i]);
+        }
+    }
+    let centre = if pts.is_empty() {
+        [0.0; 3]
+    } else {
+        [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, (lo[2] + hi[2]) / 2.0]
+    };
+    let reach = pts
+        .iter()
+        .map(|p| ((p[0] - centre[0]).powi(2) + (p[1] - centre[1]).powi(2) + (p[2] - centre[2]).powi(2)).sqrt())
+        .fold(0.0, f64::max)
+        + 3.0;
+    Scene3d {
+        tubes: c.tubes.clone(),
+        beads: c.beads.clone(),
+        centre,
+        shell: [reach, reach, reach, 0.0],
+        fit_radius: Some(reach.max(5.0)),
+        depth_only: true,
+        ..Scene3d::default()
+    }
+}
+
+impl BeadApp {
+    pub(super) fn lab_tab(&mut self, ui: &mut egui::Ui) {
+        let c = card(&self.lab_design, &self.lab_lib, self.lab_sel, self.lab_end);
+        let full = ui.available_size();
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(250.0);
+                ui.set_max_height(full.y);
+                ui.label(RichText::new("Wire Lab (előnézet)").strong().size(16.0));
+                ui.label(
+                    RichText::new(
+                        "Egy terv alkatrészekre bontva: mindegyiknél a kiegyenesített drót mm-ben, mellette a kész alkatrész, \
+                         ugyanazokkal a számokkal. Most csak a beépített minta látszik; a szerkesztő később jön.",
+                    )
+                    .small(),
+                );
+                ui.separator();
+                ui.label(RichText::new(&self.lab_design.name).strong());
+                for (i, p) in self.lab_design.parts.iter().enumerate() {
+                    ui.selectable_value(&mut self.lab_sel, i, &p.name);
+                }
+                ui.separator();
+                ui.label("A mm-eket mérd a drót:");
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut self.lab_end, WireEnd::Start, "elejétől");
+                    ui.selectable_value(&mut self.lab_end, WireEnd::End, "végétől");
+                });
+            });
+            ui.separator();
+            ui.vertical(|ui| {
+                ui.label(RichText::new(&c.name).strong().size(16.0));
+                let info = match (c.wire_d, c.length_mm, c.cut_mm) {
+                    (Some(d), Some(len), Some(cut)) => format!(
+                        "{} · Ø{} mm · a drót {} mm · vágd: {} mm (ráhagyás {} mm mindkét végén)",
+                        c.material_name,
+                        mm(d),
+                        mm(len),
+                        mm(cut),
+                        mm(c.hold_mm)
+                    ),
+                    _ => "Gyöngy: nincs vágandó drót.".to_string(),
+                };
+                ui.label(info);
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Reset View").clicked() {
+                        self.lab_view = View3d { yaw: 0.5, pitch: -0.6 };
+                        self.lab_zoom = Zoom3d::FIT;
+                    }
+                    zoom_row(ui, &mut self.lab_zoom);
+                });
+                let height = 300.0;
+                let scene = card_scene(&c);
+                ui.columns(2, |cols| {
+                    // The straightened wire.
+                    let (rect, _) = cols[0].allocate_exact_size(Vec2::new(cols[0].available_width(), height), Sense::hover());
+                    paint_strip(&cols[0].painter_at(rect), rect, &c);
+                    // The finished part, turned by dragging, with the same numbers on it.
+                    let (resp, painter) = cols[1].allocate_painter(Vec2::new(cols[1].available_width(), height), Sense::drag());
+                    painter.rect_filled(resp.rect, 6.0, Color32::WHITE);
+                    let panned = self.lab_zoom.handle(&cols[1], &resp);
+                    if resp.dragged() && !panned {
+                        let d = resp.drag_delta();
+                        self.lab_view.yaw = (self.lab_view.yaw + d.x as f64 * 0.01) % TAU;
+                        self.lab_view.pitch = (self.lab_view.pitch + d.y as f64 * 0.01).clamp(-1.5, 1.5);
+                    }
+                    paint_scene(&painter, resp.rect, &scene, self.lab_view, None, self.lab_zoom);
+                    // The marks' places, through the same scale as the picture.
+                    let area = resp.rect;
+                    let scale =
+                        (area.width().min(area.height()) as f64 - 20.0).max(10.0) / (2.0 * scene.radius()) * self.lab_zoom.k as f64;
+                    let centre = area.center() + self.lab_zoom.pan;
+                    let clipped = painter.with_clip_rect(area);
+                    for (n, p) in &c.marker_points {
+                        let (px, py) = scene.project(self.lab_view, *p);
+                        let at = Pos2::new(centre.x + (px * scale) as f32, centre.y + (py * scale) as f32);
+                        let kind = c.marks.iter().find(|m| m.n == *n).map(|m| mark_colour(&m.kind)).unwrap_or(INK);
+                        disc(&clipped, at, *n, kind);
+                    }
+                });
+                ui.add_space(6.0);
+                if c.marks.is_empty() {
+                    ui.label("Ennél az alkatrésznél nincs jelölt pont.");
+                } else {
+                    egui::Grid::new("lab_marks").striped(true).show(ui, |ui| {
+                        ui.label(RichText::new("#").strong());
+                        ui.label(RichText::new("Hol (mm)").strong());
+                        ui.label(RichText::new("Mi").strong());
+                        ui.label(RichText::new("Adat").strong());
+                        ui.end_row();
+                        for m in &c.marks {
+                            ui.label(m.n.to_string());
+                            ui.label(if m.s_end - m.s > 0.05 { format!("{}–{}", mm(m.s), mm(m.s_end)) } else { mm(m.s) });
+                            ui.label(mark_name(&m.kind));
+                            ui.label(mark_data(m));
+                            ui.end_row();
+                        }
+                    });
+                }
+                ui.add_space(6.0);
+                ui.label(RichText::new("A te leírásod ehhez az alkatrészhez:").small());
+                if c.note.is_empty() {
+                    ui.label(RichText::new("(üres; a szerkesztő majd itt hagyja megírni)").weak());
+                } else {
+                    ui.label(&c.note);
+                }
+            });
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use beads_core::lab::design::{Design, Part, PartKind, Placement, WirePart};
+    use beads_core::lab::library::Library;
+    use beads_core::lab::samples::barbed_link_steel;
+
+    /// Draws a part's card (the straightened wire, the finished part and the numbers on it) into
+    /// a headless egui, as the tab does.
+    fn draw(c: &Card) {
+        let ctx = egui::Context::default();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let (rect, _) = ui.allocate_exact_size(Vec2::new(400.0, 300.0), Sense::hover());
+                paint_strip(&ui.painter_at(rect), rect, c);
+                let scene = card_scene(c);
+                paint_scene(
+                    &ui.painter_at(rect),
+                    rect,
+                    &scene,
+                    View3d { yaw: 0.5, pitch: -0.6 },
+                    None,
+                    Zoom3d::FIT,
+                );
+                for (n, p) in &c.marker_points {
+                    let (x, y) = scene.project(View3d { yaw: 0.5, pitch: -0.6 }, *p);
+                    assert!(x.is_finite() && y.is_finite(), "mark {n}");
+                }
+            });
+        });
+    }
+
+    #[test]
+    fn every_part_of_the_sample_draws_from_both_ends() {
+        let (lib, d) = (Library::default_set(), barbed_link_steel());
+        for i in 0..d.parts.len() {
+            for end in [WireEnd::Start, WireEnd::End] {
+                let c = card(&d, &lib, i, end);
+                assert!(card_scene(&c).radius().is_finite());
+                draw(&c);
+            }
+        }
+    }
+
+    #[test]
+    fn empty_and_odd_cards_draw_without_panicking() {
+        let lib = Library::default_set();
+        let empty = Design {
+            name: "T".into(),
+            hold_mm: 3.0,
+            parts: vec![Part {
+                name: "Üres".into(),
+                kind: PartKind::Wire(WirePart::new(1.0, 0, &[])),
+                note: String::new(),
+                place: Placement::default(),
+            }],
+        };
+        for i in [0, 5] {
+            draw(&card(&empty, &lib, i, WireEnd::Start));
+        }
+    }
+}
