@@ -8,6 +8,7 @@ pub mod coil;
 pub mod design;
 pub mod library;
 pub mod ring;
+pub mod samples;
 pub mod vec3;
 pub mod wire;
 
