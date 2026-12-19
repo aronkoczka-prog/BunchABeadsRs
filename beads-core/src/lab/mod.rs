@@ -4,5 +4,6 @@
 
 pub mod library;
 pub mod vec3;
+pub mod wire;
 
 pub use vec3::V3;
