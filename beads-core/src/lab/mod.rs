@@ -4,6 +4,7 @@
 
 pub mod bead;
 pub mod coil;
+pub mod design;
 pub mod library;
 pub mod ring;
 pub mod vec3;
