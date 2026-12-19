@@ -133,6 +133,16 @@ fn curl_radius(outer_d: f64, d: f64) -> f64 {
     (outer_d / 2.0 - d / 2.0).max(d)
 }
 
+/// The mark for a finished end occupying `s`..`s_end` (none for a plain end).
+pub(crate) fn feature_mark(f: &EndFeature, s: f64, s_end: f64) -> Option<Mark> {
+    let kind = match *f {
+        EndFeature::Plain => return None,
+        EndFeature::Loop { outer_d, .. } => MarkKind::Eye { outer_d },
+        EndFeature::Spiral { outer_d, turns, .. } => MarkKind::Spiral { outer_d, turns },
+    };
+    Some(Mark { n: 0, s, s_end, kind })
+}
+
 /// The wire a finished end uses, mm: one full circle for a loop, a spiral winding in to the wire's
 /// own size for a spiral. (The sideways step that lets the wire pass beside itself in a picture is
 /// not counted.)
@@ -250,8 +260,33 @@ impl WirePart {
         let mut s = feature_len(&self.start, self.d); // the wire's length up to `cursor`
         let mut prev_normal: Option<V3> = None;
         let mut first_normal: Option<V3> = None;
+        // How much straight each bend asks for on either side of its point (the tangent length),
+        // before the arcs are fitted between their neighbours.
+        let mut want = vec![0.0; pts.len()];
         for k in 1..pts.len() - 1 {
-            let (orig, p, radius) = pts[k];
+            let a = unit(sub(pts[k].1, pts[k - 1].1));
+            let b = unit(sub(pts[k + 1].1, pts[k].1));
+            let theta = dot(a, b).clamp(-1.0, 1.0).acos();
+            let tan = (theta / 2.0).tan();
+            if theta >= 1e-6 && pts[k].2 > 0.0 && tan.is_finite() {
+                want[k] = pts[k].2 * tan;
+            }
+        }
+        // Two arcs that share a straight are made smaller, both in proportion, only as far as it
+        // takes for them to meet; a bend beside a sharp corner or an end keeps all the straight.
+        let fit = |k: usize| {
+            let mut f: f64 = 1.0;
+            for (from, to) in [(k - 1, k), (k, k + 1)] {
+                let l = len(sub(pts[to].1, pts[from].1));
+                let need = want[from] + want[to];
+                if need > l {
+                    f = f.min(l / need);
+                }
+            }
+            f
+        };
+        for k in 1..pts.len() - 1 {
+            let (orig, p, _) = pts[k];
             let a = unit(sub(p, pts[k - 1].1));
             let b = unit(sub(pts[k + 1].1, p));
             let theta = dot(a, b).clamp(-1.0, 1.0).acos();
@@ -260,23 +295,8 @@ impl WirePart {
             }
             let axis = cross(a, b);
             let hairpin = len(axis) < 1e-9; // turned right back: no plane to bend in
-                                            // Room for the arc: half of each straight shared with another bend, all of an end one.
-            let room = |from: usize, to: usize, other: usize| {
-                let l = len(sub(pts[to].1, pts[from].1));
-                if other == 0 || other == pts.len() - 1 {
-                    l
-                } else {
-                    l * 0.5
-                }
-            };
-            let limit = room(k - 1, k, k - 1).min(room(k, k + 1, k + 1));
             let tan = (theta / 2.0).tan();
-            let mut t = if radius > 0.0 && tan.is_finite() {
-                radius * tan
-            } else {
-                0.0
-            };
-            t = t.min(limit);
+            let t = want[k] * fit(k);
             let r_eff = if !hairpin && tan.is_finite() && tan > 1e-12 {
                 t / tan
             } else {
@@ -406,23 +426,8 @@ impl WirePart {
                 },
             })
             .collect();
-        let mut end_mark = |f: &EndFeature, s: f64, s_end: f64| match *f {
-            EndFeature::Plain => {}
-            EndFeature::Loop { outer_d, .. } => v.push(Mark {
-                n: 0,
-                s,
-                s_end,
-                kind: MarkKind::Eye { outer_d },
-            }),
-            EndFeature::Spiral { outer_d, turns, .. } => v.push(Mark {
-                n: 0,
-                s,
-                s_end,
-                kind: MarkKind::Spiral { outer_d, turns },
-            }),
-        };
-        end_mark(&self.start, 0.0, feature_len(&self.start, self.d));
-        end_mark(&self.end, total - feature_len(&self.end, self.d), total);
+        v.extend(feature_mark(&self.start, 0.0, feature_len(&self.start, self.d)));
+        v.extend(feature_mark(&self.end, total - feature_len(&self.end, self.d), total));
         v.sort_by(|a, b| a.s.total_cmp(&b.s));
         for (i, m) in v.iter_mut().enumerate() {
             m.n = i + 1;
@@ -539,6 +544,19 @@ mod tests {
         assert!(b.iter().all(|x| x.s_start <= x.s_end));
         assert!(b[0].s_end <= b[1].s_start + 1e-9, "{b:?}");
         assert!(b[0].radius < 5.0 && w.length().is_finite());
+    }
+
+    #[test]
+    fn a_sharp_neighbour_does_not_take_room_from_a_bend() {
+        let mut w = wire(&[[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [10.0, 3.0, 0.0], [20.0, 3.0, 0.0]]);
+        w.nodes[1].radius = 3.0; // the next corner is sharp, so the whole 3 mm straight is free
+        let b = w.bends();
+        assert_eq!(b.len(), 2);
+        assert!((b[0].radius - 3.0).abs() < 1e-9, "radius {}", b[0].radius);
+        assert!(
+            (b[0].s_end - b[1].s_start).abs() < 1e-9,
+            "the arc should end right at the sharp corner"
+        );
     }
 
     #[test]

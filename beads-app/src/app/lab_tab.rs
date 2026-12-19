@@ -301,6 +301,15 @@ impl BeadApp {
                     });
                 }
                 ui.add_space(6.0);
+                if !c.marks.is_empty() {
+                    ui.label(
+                        RichText::new(
+                            "Forgás: az előző hajlítás síkjától számítva, a drót mentén nézve; a jobbkéz-szabály szerint \
+                             pozitív (a hüvelykujj a drót haladási irányába mutat, az ujjak a pozitív forgás felé).",
+                        )
+                        .small(),
+                    );
+                }
                 ui.label(RichText::new("A te leírásod ehhez az alkatrészhez:").small());
                 if c.note.is_empty() {
                     ui.label(RichText::new("(üres; a szerkesztő majd itt hagyja megírni)").weak());

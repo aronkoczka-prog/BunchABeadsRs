@@ -5,7 +5,7 @@
 //! its end), the coil, tail B (and its end).
 
 use super::vec3::{add, scale, sub, unit, V3};
-use super::wire::{elems_centre_line, elems_point_at, feature_len, feature_points, Elem};
+use super::wire::{elems_centre_line, elems_point_at, feature_len, feature_mark, feature_points, Elem};
 pub use super::wire::{EndFeature, Mark, MarkKind};
 use std::f64::consts::TAU;
 
@@ -146,27 +146,34 @@ impl CoilPart {
         let (la, lb) = (feature_len(&self.end_a, self.d), feature_len(&self.end_b, self.d));
         let s1 = la + self.tail_a.max(0.0);
         let s2 = s1 + self.coil_mm();
-        let total = s2 + self.tail_b.max(0.0) + lb;
-        vec![
-            Mark {
-                n: 1,
-                s: 0.0,
-                s_end: s1,
-                kind: MarkKind::Tail,
-            },
-            Mark {
-                n: 2,
-                s: s1,
-                s_end: s2,
-                kind: MarkKind::Coil { turns: self.turns() },
-            },
-            Mark {
-                n: 3,
-                s: s2,
-                s_end: total,
-                kind: MarkKind::Tail,
-            },
-        ]
+        let s3 = s2 + self.tail_b.max(0.0);
+        let total = s3 + lb;
+        // A curl on a tail's end is marked by itself; the tail is the straight before it.
+        let mut marks: Vec<Mark> = Vec::new();
+        marks.extend(feature_mark(&self.end_a, 0.0, la));
+        marks.push(Mark {
+            n: 0,
+            s: la,
+            s_end: s1,
+            kind: MarkKind::Tail,
+        });
+        marks.push(Mark {
+            n: 0,
+            s: s1,
+            s_end: s2,
+            kind: MarkKind::Coil { turns: self.turns() },
+        });
+        marks.push(Mark {
+            n: 0,
+            s: s2,
+            s_end: s3,
+            kind: MarkKind::Tail,
+        });
+        marks.extend(feature_mark(&self.end_b, s3, total));
+        for (i, m) in marks.iter_mut().enumerate() {
+            m.n = i + 1;
+        }
+        marks
     }
 }
 
@@ -242,6 +249,36 @@ mod tests {
         };
         assert!(c.length() > plain + 5.0 && c.length().is_finite());
         assert!(c.centre_line().iter().flatten().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn end_features_get_their_own_marks() {
+        let mut c = coil();
+        c.end_a = EndFeature::Loop {
+            outer_d: 4.5,
+            plane_deg: 0.0,
+        };
+        c.end_b = EndFeature::Spiral {
+            outer_d: 3.0,
+            turns: 1.5,
+            plane_deg: 0.0,
+        };
+        let m = c.marks();
+        let kinds: Vec<&str> = m
+            .iter()
+            .map(|x| match x.kind {
+                MarkKind::Eye { .. } => "eye",
+                MarkKind::Tail => "tail",
+                MarkKind::Coil { .. } => "coil",
+                MarkKind::Spiral { .. } => "spiral",
+                MarkKind::Bend { .. } => "bend",
+            })
+            .collect();
+        assert_eq!(kinds, vec!["eye", "tail", "coil", "tail", "spiral"]);
+        assert_eq!(m.iter().map(|x| x.n).collect::<Vec<_>>(), vec![1, 2, 3, 4, 5]);
+        assert!(m.windows(2).all(|p| p[0].s_end <= p[1].s + 1e-9));
+        assert!((m[0].s_end - 2.0 * std::f64::consts::PI * 1.75).abs() < 0.01);
+        assert!((m[4].s_end - c.length()).abs() < 1e-6);
     }
 
     #[test]

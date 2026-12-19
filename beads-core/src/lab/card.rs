@@ -235,6 +235,39 @@ mod tests {
     }
 
     #[test]
+    fn roll_sign_is_pinned_from_both_ends() {
+        let lib = Library::default_set();
+        // Three bends: the second turns the plane a quarter one way, the third a quarter the other.
+        let w = WirePart::new(
+            1.0,
+            0,
+            &[
+                [0.0, 0.0, 0.0],
+                [10.0, 0.0, 0.0],
+                [10.0, 10.0, 0.0],
+                [10.0, 10.0, 10.0],
+                [0.0, 10.0, 10.0],
+            ],
+        );
+        let d = design_with(w);
+        let rolls = |end| {
+            card(&d, &lib, 0, end)
+                .marks
+                .iter()
+                .map(|m| match m.kind {
+                    MarkKind::Bend { roll_deg, .. } => roll_deg,
+                    _ => f64::NAN,
+                })
+                .collect::<Vec<_>>()
+        };
+        let same =
+            |got: Vec<f64>, want: [f64; 3]| got.len() == 3 && got.iter().zip(want).all(|(g, w)| (g - w).abs() < 1e-6);
+        let (start, end) = (rolls(WireEnd::Start), rolls(WireEnd::End));
+        assert!(same(start.clone(), [0.0, 90.0, -90.0]), "start {start:?}");
+        assert!(same(end.clone(), [0.0, -90.0, 90.0]), "end {end:?}");
+    }
+
+    #[test]
     fn bead_card_has_no_wire_numbers() {
         let lib = Library::default_set();
         let d = Design {
