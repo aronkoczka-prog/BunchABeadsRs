@@ -5,7 +5,8 @@
 //! straights (radius 0 is a sharp corner). Lengths along the wire (`s`) are
 //! millimetres from its start.
 
-use super::vec3::{add, cross, dot, len, rotate_about, scale, signed_angle, sub, unit, V3};
+use super::vec3::{add, any_perpendicular, cross, dot, len, rotate_about, scale, signed_angle, sub, unit, V3};
+use std::f64::consts::TAU;
 
 /// A point of the wire, and the centre-line radius of the bend there, mm (0: sharp).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -14,10 +15,34 @@ pub struct Node {
     pub radius: f64,
 }
 
-/// How a wire's end is finished.
+/// How a wire's end is finished. A loop (an eye) or a spiral is made by turning the wire at the
+/// end of its straight and curling it round in a plane: `outer_d` is the curl's outside diameter,
+/// `plane_deg` turns that plane about the wire (0 is the plane of the last bend, or, for a wire
+/// with none, the plane whose normal is [`any_perpendicular`] to the wire).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum EndFeature {
     Plain,
+    Loop { outer_d: f64, plane_deg: f64 },
+    Spiral { outer_d: f64, turns: f64, plane_deg: f64 },
+}
+
+/// What a mark on the wire stands for. (`Coil` and `Tail` are for coil parts.)
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MarkKind {
+    Bend { angle_deg: f64, roll_deg: f64, radius: f64 },
+    Eye { outer_d: f64 },
+    Spiral { outer_d: f64, turns: f64 },
+    Coil { turns: f64 },
+    Tail,
+}
+
+/// A numbered place (or stretch) on a wire, `s` mm from its start; `n` counts from 1 in wire order.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mark {
+    pub n: usize,
+    pub s: f64,
+    pub s_end: f64,
+    pub kind: MarkKind,
 }
 
 /// One physical piece of wire.
@@ -45,39 +70,118 @@ pub struct Bend {
     pub radius: f64,
 }
 
-/// A piece of the centre line: a straight, or a circular arc.
-#[derive(Clone, Copy, Debug)]
+/// A piece of the centre line: a straight, a circular arc, or a finished end (sampled points,
+/// standing for a length worked out exactly).
+#[derive(Clone, Debug)]
 enum Elem {
     Line { a: V3, b: V3 },
     Arc { c: V3, u0: V3, ax: V3, r: f64, theta: f64 },
+    Poly { pts: Vec<V3>, wire_mm: f64 },
 }
 
 impl Elem {
     fn length(&self) -> f64 {
-        match *self {
-            Elem::Line { a, b } => len(sub(b, a)),
+        match self {
+            Elem::Line { a, b } => len(sub(*b, *a)),
             Elem::Arc { r, theta, .. } => r * theta,
+            Elem::Poly { wire_mm, .. } => *wire_mm,
         }
     }
 
     /// The point `t` mm along the element.
     fn at(&self, t: f64) -> V3 {
-        match *self {
+        match self {
             Elem::Line { a, b } => {
-                let l = len(sub(b, a));
+                let l = len(sub(*b, *a));
                 if l <= 1e-12 {
-                    a
+                    *a
                 } else {
-                    add(a, scale(sub(b, a), (t / l).clamp(0.0, 1.0)))
+                    add(*a, scale(sub(*b, *a), (t / l).clamp(0.0, 1.0)))
                 }
             }
-            Elem::Arc { c, u0, ax, r, theta } => add(c, rotate_about(u0, ax, (t / r).clamp(0.0, theta))),
+            Elem::Arc { c, u0, ax, r, theta } => add(*c, rotate_about(*u0, *ax, (t / r).clamp(0.0, *theta))),
+            Elem::Poly { pts, wire_mm } => {
+                // The points stand for `wire_mm` of wire: walk them in proportion.
+                let sampled: f64 = pts.windows(2).map(|w| len(sub(w[1], w[0]))).sum();
+                let mut left = if *wire_mm > 1e-12 {
+                    (t / wire_mm).clamp(0.0, 1.0) * sampled
+                } else {
+                    0.0
+                };
+                for w in pts.windows(2) {
+                    let l = len(sub(w[1], w[0]));
+                    if left <= l {
+                        return if l > 1e-12 {
+                            add(w[0], scale(sub(w[1], w[0]), left / l))
+                        } else {
+                            w[0]
+                        };
+                    }
+                    left -= l;
+                }
+                pts.last().copied().unwrap_or([0.0; 3])
+            }
         }
     }
 }
 
 /// The widest step of an arc in the sampled centre line, radians (5 degrees).
 const ARC_STEP: f64 = 5.0 * std::f64::consts::PI / 180.0;
+
+/// The centre-line radius of a loop's or spiral's outermost turn, mm.
+fn curl_radius(outer_d: f64, d: f64) -> f64 {
+    (outer_d / 2.0 - d / 2.0).max(d)
+}
+
+/// The wire a finished end uses, mm: one full circle for a loop, a spiral winding in to the wire's
+/// own size for a spiral. (The sideways step that lets the wire pass beside itself in a picture is
+/// not counted.)
+fn feature_len(f: &EndFeature, d: f64) -> f64 {
+    match *f {
+        EndFeature::Plain => 0.0,
+        EndFeature::Loop { outer_d, .. } => TAU * curl_radius(outer_d, d),
+        EndFeature::Spiral { outer_d, turns, .. } => {
+            let rc = curl_radius(outer_d, d);
+            TAU * turns.max(0.0) * (rc + rc.min(d)) / 2.0
+        }
+    }
+}
+
+/// The points of a finished end, from `tip` (where the straight ends, heading `u`): the wire turns
+/// square to `u` and curls round in a plane whose normal is `ref_n` (made square to `u`) turned
+/// about `u` by the feature's `plane_deg`. A loop ends back beside `tip`, stepped aside by 0.9 wire
+/// diameters along the plane's normal.
+pub(crate) fn feature_points(tip: V3, u: V3, ref_n: V3, d: f64, f: &EndFeature) -> Vec<V3> {
+    let (outer_d, turns, plane_deg, spiral) = match *f {
+        EndFeature::Plain => return Vec::new(),
+        EndFeature::Loop { outer_d, plane_deg } => (outer_d, 1.0, plane_deg, false),
+        EndFeature::Spiral {
+            outer_d,
+            turns,
+            plane_deg,
+        } => (outer_d, turns.max(0.0), plane_deg, true),
+    };
+    let u = unit(u);
+    let rc = curl_radius(outer_d, d);
+    let n0 = unit(sub(ref_n, scale(u, dot(ref_n, u))));
+    let n0 = if len(n0) < 0.5 { any_perpendicular(u) } else { n0 };
+    let n = rotate_about(n0, u, plane_deg.to_radians());
+    let w = unit(cross(n, u));
+    let total = TAU * turns;
+    let steps = ((total / ARC_STEP).ceil() as usize).max(8);
+    let r_end = rc.min(d);
+    let c = add(tip, scale(u, rc));
+    (0..=steps)
+        .map(|k| {
+            let t = total * k as f64 / steps as f64;
+            let frac = if total > 0.0 { t / total } else { 0.0 };
+            let r = if spiral { rc + (r_end - rc) * frac } else { rc };
+            let lift = if spiral { 0.0 } else { d * 0.9 * frac };
+            let round = add(scale(u, -t.cos()), scale(w, t.sin()));
+            add(add(c, scale(round, r)), scale(n, lift))
+        })
+        .collect()
+}
 
 impl WirePart {
     /// A wire through `points`, every bend sharp, the ends plain.
@@ -110,8 +214,9 @@ impl WirePart {
             return (elems, bends);
         }
         let mut cursor = pts[0].1;
-        let mut s = 0.0; // the wire's length up to `cursor`
+        let mut s = feature_len(&self.start, self.d); // the wire's length up to `cursor`
         let mut prev_normal: Option<V3> = None;
+        let mut first_normal: Option<V3> = None;
         for k in 1..pts.len() - 1 {
             let (orig, p, radius) = pts[k];
             let a = unit(sub(p, pts[k - 1].1));
@@ -179,6 +284,7 @@ impl WirePart {
             });
             if normal.is_some() {
                 prev_normal = normal;
+                first_normal = first_normal.or(normal);
             }
             cursor = te;
             s = s_end;
@@ -186,6 +292,39 @@ impl WirePart {
         let last = pts[pts.len() - 1].1;
         if len(sub(last, cursor)) > 1e-12 {
             elems.push(Elem::Line { a: cursor, b: last });
+        }
+        // The finished ends: each turns out of the straight at the wire's end.
+        if self.start != EndFeature::Plain {
+            let u = unit(sub(pts[0].1, pts[1].1));
+            let mut f = feature_points(
+                pts[0].1,
+                u,
+                first_normal.unwrap_or_else(|| any_perpendicular(u)),
+                self.d,
+                &self.start,
+            );
+            f.reverse(); // the wire's start is the curl's tip
+            elems.insert(
+                0,
+                Elem::Poly {
+                    pts: f,
+                    wire_mm: feature_len(&self.start, self.d),
+                },
+            );
+        }
+        if self.end != EndFeature::Plain {
+            let u = unit(sub(last, pts[pts.len() - 2].1));
+            let f = feature_points(
+                last,
+                u,
+                prev_normal.unwrap_or_else(|| any_perpendicular(u)),
+                self.d,
+                &self.end,
+            );
+            elems.push(Elem::Poly {
+                pts: f,
+                wire_mm: feature_len(&self.end, self.d),
+            });
         }
         (elems, bends)
     }
@@ -213,17 +352,63 @@ impl WirePart {
         };
         let mut out = vec![first.at(0.0)];
         for e in &elems {
-            match *e {
-                Elem::Line { b, .. } => out.push(b),
+            match e {
+                Elem::Line { b, .. } => out.push(*b),
                 Elem::Arc { theta, r, .. } => {
                     let n = (theta / ARC_STEP).ceil().max(1.0) as usize;
                     for k in 1..=n {
                         out.push(e.at(r * theta * k as f64 / n as f64));
                     }
                 }
+                // Each finished end starts where the straight before (or after) it ends.
+                Elem::Poly { pts, .. } => out.extend(pts.iter().skip(1).copied()),
             }
         }
         out
+    }
+
+    /// The bends and finished ends, numbered along the wire from 1.
+    pub fn marks(&self) -> Vec<Mark> {
+        let (elems, bends) = self.layout();
+        if elems.is_empty() {
+            return Vec::new();
+        }
+        let total: f64 = elems.iter().map(Elem::length).sum();
+        let mut v: Vec<Mark> = bends
+            .iter()
+            .map(|b| Mark {
+                n: 0,
+                s: b.s_start,
+                s_end: b.s_end,
+                kind: MarkKind::Bend {
+                    angle_deg: b.angle_deg,
+                    roll_deg: b.roll_deg,
+                    radius: b.radius,
+                },
+            })
+            .collect();
+        let mut end_mark = |f: &EndFeature, s: f64, s_end: f64| match *f {
+            EndFeature::Plain => {}
+            EndFeature::Loop { outer_d, .. } => v.push(Mark {
+                n: 0,
+                s,
+                s_end,
+                kind: MarkKind::Eye { outer_d },
+            }),
+            EndFeature::Spiral { outer_d, turns, .. } => v.push(Mark {
+                n: 0,
+                s,
+                s_end,
+                kind: MarkKind::Spiral { outer_d, turns },
+            }),
+        };
+        end_mark(&self.start, 0.0, feature_len(&self.start, self.d));
+        end_mark(&self.end, total - feature_len(&self.end, self.d), total);
+        v.sort_by(|a, b| a.s.total_cmp(&b.s));
+        for (i, m) in v.iter_mut().enumerate() {
+            m.n = i + 1;
+        }
+        v
     }
 
     /// The point `s` mm along the wire (kept inside the wire).
@@ -246,6 +431,7 @@ impl WirePart {
 
 #[cfg(test)]
 mod tests {
+    use super::super::vec3::{len, sub};
     use super::*;
     use std::f64::consts::PI;
 
@@ -368,6 +554,108 @@ mod tests {
         assert!(close(w.point_at(20.0), [10.0, 10.0, 0.0]));
         assert!(close(w.point_at(-5.0), [0.0, 0.0, 0.0]));
         assert!(close(w.point_at(99.0), [10.0, 20.0, 0.0]));
+    }
+
+    fn rod_with_eyes() -> WirePart {
+        let mut w = wire(&[[0.0, 0.0, 0.0], [14.0, 0.0, 0.0]]);
+        let eye = EndFeature::Loop {
+            outer_d: 4.5,
+            plane_deg: 0.0,
+        };
+        w.start = eye;
+        w.end = eye;
+        w
+    }
+
+    #[test]
+    fn eye_wire_length_matches_the_formula() {
+        let w = rod_with_eyes();
+        assert!(
+            (w.length() - (14.0 + 2.0 * 2.0 * PI * 1.75)).abs() < 0.05,
+            "{}",
+            w.length()
+        );
+    }
+
+    #[test]
+    fn eye_closes_back_beside_the_shaft() {
+        let f = EndFeature::Loop {
+            outer_d: 4.5,
+            plane_deg: 0.0,
+        };
+        let tip = [14.0, 0.0, 0.0];
+        let pts = feature_points(tip, [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], 1.0, &f);
+        assert!(close(pts[0], tip));
+        let gap = len(sub(*pts.last().unwrap(), tip));
+        assert!(gap > 0.1 && gap <= 1.0 + 1e-9, "gap {gap}");
+        assert!(feature_points(tip, [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], 1.0, &EndFeature::Plain).is_empty());
+    }
+
+    #[test]
+    fn eye_marks_span_the_loop() {
+        let m = rod_with_eyes().marks();
+        let eyes: Vec<&Mark> = m.iter().filter(|x| matches!(x.kind, MarkKind::Eye { .. })).collect();
+        assert_eq!(eyes.len(), 2);
+        assert_eq!(eyes[0].s, 0.0);
+        assert!((eyes[0].s_end - 11.0).abs() < 0.05);
+        assert!((eyes[1].s - 25.0).abs() < 0.05 && (eyes[1].s_end - 36.0).abs() < 0.05);
+        assert_eq!((eyes[0].n, eyes[1].n), (1, 2));
+    }
+
+    #[test]
+    fn spiral_is_longer_with_more_turns_and_finite() {
+        let length_of = |turns: f64, outer: f64| {
+            let mut w = wire(&[[0.0, 0.0, 0.0], [20.0, 0.0, 0.0]]);
+            w.end = EndFeature::Spiral {
+                outer_d: outer,
+                turns,
+                plane_deg: 0.0,
+            };
+            w.length()
+        };
+        assert!(length_of(3.0, 8.0) > length_of(1.5, 8.0));
+        assert!(length_of(1.5, 8.0) > 20.0);
+        assert!(length_of(1.5, 2.0).is_finite());
+    }
+
+    #[test]
+    fn marks_are_numbered_in_wire_order() {
+        let mut w = wire(&[[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [10.0, 10.0, 0.0], [20.0, 10.0, 0.0]]);
+        w.end = EndFeature::Loop {
+            outer_d: 4.5,
+            plane_deg: 0.0,
+        };
+        let m = w.marks();
+        assert_eq!(m.len(), 3);
+        assert!(m.windows(2).all(|p| p[0].s < p[1].s));
+        assert_eq!(m.iter().map(|x| x.n).collect::<Vec<_>>(), vec![1, 2, 3]);
+        assert!(matches!(m[0].kind, MarkKind::Bend { .. }) && matches!(m[2].kind, MarkKind::Eye { .. }));
+        assert!((m[0].s - 10.0).abs() < 1e-9 && (m[1].s - 20.0).abs() < 1e-9 && (m[2].s - 30.0).abs() < 0.05);
+    }
+
+    #[test]
+    fn loop_plane_follows_plane_deg() {
+        let spread = |pts: &[V3], k: usize| {
+            let v: Vec<f64> = pts.iter().map(|p| p[k]).collect();
+            v.iter().cloned().fold(f64::MIN, f64::max) - v.iter().cloned().fold(f64::MAX, f64::min)
+        };
+        // The loop's plane normal is z at 0 degrees, y at 90: across the plane the loop only
+        // steps aside by 0.9 wire diameters (so the wire passes beside itself).
+        for (deg, thin, wide) in [(0.0, 2usize, 1usize), (90.0, 1, 2)] {
+            let mut w = wire(&[[0.0, 0.0, 0.0], [20.0, 0.0, 0.0]]);
+            w.end = EndFeature::Loop {
+                outer_d: 4.5,
+                plane_deg: deg,
+            };
+            let line = w.centre_line();
+            let eye = &line[2..];
+            assert!(spread(eye, thin) <= 0.9 + 1e-9, "{deg}: thin {}", spread(eye, thin));
+            assert!(
+                (spread(eye, wide) - 3.5).abs() < 0.1,
+                "{deg}: wide {}",
+                spread(eye, wide)
+            );
+        }
     }
 
     #[test]
