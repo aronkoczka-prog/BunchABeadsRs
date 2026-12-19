@@ -118,13 +118,13 @@ impl Layer {
             link: LinkType {
                 gauge: 22,
                 metal,
-                rod_mm: 10.0,
+                rod_mm: 16.0,
                 eye_mm: 3.5,
-                hooks: 1,
-                hook_gauge: 24,
-                hook_metal: metal,
-                hook_reach_mm: 5.0,
-                hook_eye_mm: 3.0,
+                barbs: 2,
+                barb_gauge: 24,
+                barb_metal: metal,
+                barb_mm: 3.0,
+                barb_wraps: 2.5,
             },
             length_in,
         }
@@ -140,7 +140,7 @@ impl Layer {
     /// The chain's length as made (whole links), mm.
     pub fn mm(&self) -> f64 {
         let c = self.chain();
-        c.count() as f64 * c.link.pitch()[1]
+        c.count() as f64 * c.link.pitch_mm()
     }
 }
 
@@ -228,7 +228,8 @@ impl Layered {
 
     /// How far apart the layers lie, front to back, mm: the widest rod and a little.
     fn gap(&self) -> f64 {
-        self.layers.iter().map(|l| l.link.eye_mm).fold(0.0, f64::max) + 1.0
+        // Wide enough that one layer's barbs don't reach into the next.
+        self.layers.iter().map(|l| l.link.width()).fold(0.0, f64::max) * 0.6 + 1.0
     }
 
     /// The finished picture's tubes: every layer along its path, and the clasp bars.
@@ -239,7 +240,7 @@ impl Layered {
         let mut ends: Vec<[f64; 3]> = Vec::new();
         for (k, layer) in self.layers.iter().enumerate() {
             let chain = layer.chain();
-            let (len, w) = (layer.mm(), layer.link.rod_mm);
+            let (len, w) = (layer.mm(), layer.link.width());
             let z0 = k as f64 * gap;
             // Where a point of the flat chain goes: along the path, across it, and out.
             let place: Box<dyn Fn([f64; 3]) -> [f64; 3]> = match self.kind {
@@ -343,8 +344,8 @@ impl Layered {
             let (n, cuts) = (c.count(), l.cuts());
             total_links += n;
             add(name(l.gauge, l.metal), cuts.rod_mm * n as f64);
-            if l.hooks > 0 {
-                add(name(l.hook_gauge, l.hook_metal), cuts.hook_mm * (l.hooks * n) as f64);
+            if l.barbs > 0 {
+                add(name(l.barb_gauge, l.barb_metal), cuts.barb_mm * (l.barbs * n) as f64);
             }
             r.summary.push(format!(
                 "Layer {}: {} links, {:.1} in, rods {:.0} mm of {}ga {}.",
@@ -363,14 +364,14 @@ impl Layered {
                 l.metal.key(),
                 cuts.rod_mm
             ));
-            if l.hooks > 0 {
+            if l.barbs > 0 {
                 r.cut_list.push(format!(
-                    "Layer {}: {} x hook {}ga {}: cut {:.0} mm",
+                    "Layer {}: {} x barb {}ga {}: cut {:.0} mm",
                     k + 1,
-                    l.hooks * n,
-                    l.hook_gauge,
-                    l.hook_metal.key(),
-                    cuts.hook_mm
+                    l.barbs * n,
+                    l.barb_gauge,
+                    l.barb_metal.key(),
+                    cuts.barb_mm
                 ));
             }
         }
@@ -402,7 +403,7 @@ impl Layered {
             ),
         );
         r.steps = vec![
-            "Make the rods and hooks for each layer (see the cut list), one layer at a time.".into(),
+            "Make the rods and barbs for each layer (see the cut list), one layer at a time.".into(),
             "Hang each layer's rods on one another, as a chain, to its length.".into(),
             format!(
                 "Join each layer's two ends to the clasp's {} rings with jump rings.",
@@ -576,7 +577,7 @@ mod tests {
     #[test]
     fn saves_and_loads() {
         let mut l = Layered::default();
-        l.layers[1].link.hooks = 2;
+        l.layers[1].link.barbs = 3;
         l.layers[1].link.metal = Metal::Bronze;
         l.layers.push(Layer::new(24.0, Metal::Copper));
         l.neck_mm = 120.0;

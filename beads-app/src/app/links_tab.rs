@@ -1,10 +1,10 @@
 //! The Chain Links tab: design a chain link made of a looped wire rod and
-//! the hooks bent round its shaft, and see it as a chain, a watch strap or
+//! the barbs wound round its shaft, and see it as a chain, a watch strap or
 //! layered chains on one clasp.
 
 use super::*;
 use beads_core::layers::{Layer, LayerKind, Layered, MAX_LAYERS};
-use beads_core::linkchain::{LinkChain, LinkType, MAX_HOOKS};
+use beads_core::linkchain::{LinkChain, LinkType, MAX_BARBS};
 use beads_core::strap::{Strap, MAX_COLUMNS};
 use beads_core::wire::{Metal, GAUGE_CHOICES};
 
@@ -42,29 +42,35 @@ fn gauge_box(ui: &mut egui::Ui, id: &str, g: &mut u32, lo: u32, hi: u32) {
         });
 }
 
-/// The rod and hook settings, shared by every kind (a strap's rod length comes
-/// from its width). `idp` keeps the boxes of several links apart.
-fn link_controls(ui: &mut egui::Ui, l: &mut LinkType, fixed_rod: bool, idp: &str) {
+/// The rod and barb settings, shared by the chain, the strap and every layer.
+/// `idp` keeps the boxes of several links apart.
+fn link_controls(ui: &mut egui::Ui, l: &mut LinkType, idp: &str) {
     ui.label(RichText::new("The rod").strong());
     ui.horizontal(|ui| {
         gauge_box(ui, &format!("{idp}link_gauge"), &mut l.gauge, 14, 24);
         metal_box(ui, &format!("{idp}link_metal"), &mut l.metal);
     });
-    if !fixed_rod {
-        ui.add(egui::Slider::new(&mut l.rod_mm, 6.0..=80.0).text("Length (mm)"))
-            .on_hover_text("From the outside of one eye to the outside of the other. This is the chain's width.");
-    }
+    ui.add(egui::Slider::new(&mut l.rod_mm, 6.0..=80.0).text("Length (mm)"))
+        .on_hover_text(
+            "From the outside of one eye to the outside of the other. Links hook into each other eye to eye.",
+        );
     ui.add(egui::Slider::new(&mut l.eye_mm, 3.0..=12.0).text("Eye (mm)"));
     ui.separator();
-    ui.label(RichText::new("The hooks").strong());
-    ui.add(egui::Slider::new(&mut l.hooks, 0..=MAX_HOOKS).text("Hooks on the rod"));
+    ui.label(RichText::new("The barbs").strong());
+    ui.add(egui::Slider::new(&mut l.barbs, 0..=MAX_BARBS).text("Barb coils on the rod"))
+        .on_hover_text("Each is a short piece of wire wound round the shaft, its two ends standing out.");
     ui.horizontal(|ui| {
-        gauge_box(ui, &format!("{idp}hook_gauge"), &mut l.hook_gauge, 16, 28);
-        metal_box(ui, &format!("{idp}hook_metal"), &mut l.hook_metal);
+        gauge_box(ui, &format!("{idp}barb_gauge"), &mut l.barb_gauge, 18, 28);
+        metal_box(ui, &format!("{idp}barb_metal"), &mut l.barb_metal);
     });
-    ui.add(egui::Slider::new(&mut l.hook_reach_mm, 3.0..=20.0).text("Reach (mm)"))
-        .on_hover_text("From the shaft to the middle of the hook's eye: how far apart the rods hang.");
-    ui.add(egui::Slider::new(&mut l.hook_eye_mm, 2.5..=10.0).text("Hook eye (mm)"));
+    ui.add(egui::Slider::new(&mut l.barb_mm, 1.5..=15.0).text("Barb length (mm)"))
+        .on_hover_text("How far each end sticks out from the coil.");
+    ui.add(
+        egui::Slider::new(&mut l.barb_wraps, 1.0..=6.0)
+            .step_by(0.5)
+            .text("Turns in a coil"),
+    )
+    .on_hover_text("A half turn more puts the two ends on opposite sides.");
     l.clamp();
 }
 
@@ -108,8 +114,8 @@ impl BeadApp {
                         ui.label(RichText::new("Chain links").strong().size(16.0));
                         ui.label(
                             RichText::new(
-                                "A rod of wire with an eye at each end. Small hooks are bent round its shaft; \
-                                 the next rod goes through their eyes.",
+                                "A rod of wire with an eye at each end, and short pieces of wire wound round its \
+                                 shaft with their ends standing out like barbs. Links hook into each other eye to eye.",
                             )
                             .small(),
                         );
@@ -122,7 +128,7 @@ impl BeadApp {
                             LinksMode::Chain => {
                                 ui.add(egui::Slider::new(&mut self.links.length_in, 1.0..=40.0).text("Length (in)"));
                                 ui.separator();
-                                link_controls(ui, &mut self.links.link, false, "");
+                                link_controls(ui, &mut self.links.link, "");
                                 if ui.button("Back to the usual settings").clicked() {
                                     self.links = LinkChain::default();
                                 }
@@ -141,20 +147,23 @@ impl BeadApp {
                                 });
                                 st.link.clamp();
                                 st.clamp();
-                                let (w, rod) = (st.width(), st.rod_mm());
-                                if (w - st.width_mm).abs() > 0.05 {
+                                if st.too_narrow() {
                                     ui.colored_label(
                                         Color32::from_rgb(190, 60, 30),
                                         format!(
-                                            "Too narrow for these eyes and hooks: it comes out {w:.0} mm wide. \
-                                             Use fewer chains, fewer hooks or smaller eyes."
+                                            "Too narrow for these links: the chains can't be closer, so it comes out \
+                                             {:.0} mm wide. Use fewer chains, shorter barbs or a smaller eye.",
+                                            st.width()
                                         ),
                                     );
-                                } else {
-                                    ui.label(RichText::new(format!("Each rod is {rod:.1} mm long.")).small());
+                                } else if st.columns > 1 {
+                                    ui.label(
+                                        RichText::new(format!("The chains are {:.1} mm apart.", st.spacing_mm()))
+                                            .small(),
+                                    );
                                 }
                                 ui.separator();
-                                link_controls(ui, &mut self.strap.link, true, "strap_");
+                                link_controls(ui, &mut self.strap.link, "strap_");
                                 if ui.button("Back to the usual settings").clicked() {
                                     self.strap = Strap::default();
                                 }
@@ -210,7 +219,7 @@ impl BeadApp {
                                     .default_open(i == 0)
                                     .show(ui, |ui| {
                                         ui.add(egui::Slider::new(&mut layer.length_in, lo..=hi).text("Length (in)"));
-                                        link_controls(ui, &mut layer.link, false, &format!("l{i}_"));
+                                        link_controls(ui, &mut layer.link, &format!("l{i}_"));
                                     });
                                 }
                                 ly.clamp();

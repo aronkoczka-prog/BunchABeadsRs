@@ -2,3 +2,6 @@
 **/*.rs.bk
 /Beads
 /beads-app/dist
+
+# brainstorming / plan-execution scratch
+/.superpowers/

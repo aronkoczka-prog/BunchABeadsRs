@@ -1,0 +1,87 @@
+[LinksMode]
+mode = layers
+worn = false
+#chain
+[LinkChain]
+length = 7
+[LinkType]
+gauge = 20
+metal = Copper
+rod_mm = 24
+eye_mm = 4.5
+barbs = 2
+barb_gauge = 20
+barb_metal = Copper
+barb_mm = 5
+barb_wraps = 3.5
+#strap
+[Strap]
+columns = 2
+width_mm = 22
+ring_gauge = 20
+wrist_in = 7
+watch_mm = 44
+[LinkType]
+gauge = 20
+metal = Copper
+rod_mm = 24
+eye_mm = 4.5
+barbs = 2
+barb_gauge = 20
+barb_metal = Copper
+barb_mm = 5
+barb_wraps = 3.5
+#layers
+[Layers]
+kind = necklace
+neck_mm = 110
+ring_gauge = 20
+count = 4
+[Layer1]
+length = 16
+[LayerLink1]
+gauge = 22
+metal = Sterling
+rod_mm = 18
+eye_mm = 3.5
+barbs = 2
+barb_gauge = 24
+barb_metal = Sterling
+barb_mm = 3
+barb_wraps = 3.5
+[Layer2]
+length = 18
+[LayerLink2]
+gauge = 22
+metal = Brass
+rod_mm = 22
+eye_mm = 3.5
+barbs = 3
+barb_gauge = 24
+barb_metal = Copper
+barb_mm = 3.5
+barb_wraps = 3.5
+[Layer3]
+length = 20
+[LayerLink3]
+gauge = 20
+metal = Copper
+rod_mm = 20
+eye_mm = 4
+barbs = 2
+barb_gauge = 22
+barb_metal = Brass
+barb_mm = 4
+barb_wraps = 3.5
+[Layer4]
+length = 23
+[LayerLink4]
+gauge = 20
+metal = Bronze
+rod_mm = 30
+eye_mm = 4.5
+barbs = 4
+barb_gauge = 22
+barb_metal = Copper
+barb_mm = 4.5
+barb_wraps = 3.5

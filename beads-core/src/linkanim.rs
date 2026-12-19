@@ -79,16 +79,20 @@ impl LinksAnimation {
 
     /// A single chain.
     pub fn chain(c: &LinkChain) -> Self {
-        let per = 1 + c.link.hooks;
+        let per = 1 + c.link.barbs;
         let n = c.count();
         let tubes = c.tubes();
         let mut steps = vec![("Make the first rod: an eye at each end.".to_string(), 0, 1)];
-        if c.link.hooks > 0 {
-            steps.push(("Bend the hooks round its shaft, each with an eye.".into(), 1, per));
+        if c.link.barbs > 0 {
+            steps.push((
+                "Wind the barbs round its shaft, their ends standing out.".into(),
+                1,
+                per,
+            ));
         }
         if n > 1 {
             steps.push((
-                "Hang the next rod on the hooks, then close its eyes.".into(),
+                "Hook the next rod through its eye, a quarter turn on, and close the eye.".into(),
                 per,
                 2 * per,
             ));
@@ -105,13 +109,17 @@ impl LinksAnimation {
 
     /// A watch strap.
     pub fn strap(s: &Strap) -> Self {
-        let (n, cols, hooks) = (s.count(), s.columns, s.link.hooks);
-        let per = 1 + hooks;
+        let (n, cols, barbs) = (s.count(), s.columns, s.link.barbs);
+        let per = 1 + barbs;
         let tubes = s.tubes();
         let col = n * per;
-        let mut steps = vec![("Make a rod and hang its hooks: the first link.".to_string(), 0, per)];
+        let mut steps = vec![("Make a rod and wind its barbs: the first link.".to_string(), 0, per)];
         if n > 1 {
-            steps.push((format!("Hang rod on rod to make a chain of {n}."), per, col));
+            steps.push((
+                format!("Hook link to link, a quarter turn each, to make a chain of {n}."),
+                per,
+                col,
+            ));
         }
         if cols > 1 {
             steps.push((
@@ -137,7 +145,7 @@ impl LinksAnimation {
             let n = layer.chain().tubes().len();
             steps.push((
                 format!(
-                    "Layer {}: make the rods and hooks, and hang them one on another to {:.0} in.",
+                    "Layer {}: make the rods and barbs, and hook them eye to eye to {:.0} in.",
                     i + 1,
                     layer.length_in
                 ),

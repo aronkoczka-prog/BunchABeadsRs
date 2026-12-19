@@ -1,0 +1,75 @@
+[LinksMode]
+mode = strap
+worn = false
+#chain
+[LinkChain]
+length = 7
+[LinkType]
+gauge = 20
+metal = Copper
+rod_mm = 24
+eye_mm = 4.5
+barbs = 2
+barb_gauge = 20
+barb_metal = Copper
+barb_mm = 5
+barb_wraps = 3.5
+#strap
+[Strap]
+columns = 3
+width_mm = 22
+ring_gauge = 20
+wrist_in = 7
+watch_mm = 44
+[LinkType]
+gauge = 20
+metal = Sterling
+rod_mm = 22
+eye_mm = 4.5
+barbs = 2
+barb_gauge = 20
+barb_metal = Brass
+barb_mm = 4
+barb_wraps = 3.5
+#layers
+[Layers]
+kind = necklace
+neck_mm = 110
+ring_gauge = 20
+count = 3
+[Layer1]
+length = 16
+[LayerLink1]
+gauge = 22
+metal = Copper
+rod_mm = 16
+eye_mm = 3.5
+barbs = 2
+barb_gauge = 24
+barb_metal = Copper
+barb_mm = 3
+barb_wraps = 2.5
+[Layer2]
+length = 18
+[LayerLink2]
+gauge = 22
+metal = Brass
+rod_mm = 16
+eye_mm = 3.5
+barbs = 2
+barb_gauge = 24
+barb_metal = Brass
+barb_mm = 3
+barb_wraps = 2.5
+[Layer3]
+length = 21
+[LayerLink3]
+gauge = 22
+metal = Sterling
+rod_mm = 16
+eye_mm = 3.5
+barbs = 2
+barb_gauge = 24
+barb_metal = Sterling
+barb_mm = 3
+barb_wraps = 2.5

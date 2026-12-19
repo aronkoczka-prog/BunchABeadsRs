@@ -1,33 +1,32 @@
-//! A watch strap (a smartwatch's, mostly) made of several chains side by side.
+//! A watch strap (a smartwatch's, mostly) made of several barbed chains side by side.
 //!
-//! Each column is a [`LinkChain`] of the same link; a jump ring through the
-//! neighbouring eyes of two columns ties them into one mesh. The rods are
-//! made as long as they must be for the strap to be as wide as the watch's
-//! lugs. It can be seen lying flat, or bent round a wrist with the watch on
-//! top.
+//! Each column is a [`LinkChain`] of the same link, running along the strap.
+//! A jump ring through the neighbouring eyes of two columns ties them into one
+//! mesh. The columns are spaced so that the strap is as wide as the watch's
+//! lugs. It can be seen lying flat, or bent round a wrist with the watch on top.
 
 use crate::layers::{oval_axes, OvalPath};
-use crate::linkchain::{LinkChain, LinkType};
+use crate::linkchain::{barb_steps, LinkChain, LinkType};
 use crate::stone::{Scene3d, Tube};
 use crate::wire::{gauge_mm, Metal, WireReport};
 use std::f64::consts::TAU;
 
 /// Most columns in a strap.
 pub const MAX_COLUMNS: usize = 4;
-/// Wire for the ring (a jump ring's cut), kept back for holding, mm.
+/// Wire for a jump ring, kept back for holding, mm.
 const RING_EXTRA_MM: f64 = 4.0;
 /// Room to slip the hand through, added to the wrist, mm.
 const EASE_MM: f64 = 15.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Strap {
-    /// The link. Its rod length is worked out from the width.
+    /// The link every chain is made of.
     pub link: LinkType,
     /// Chains side by side (1 to [`MAX_COLUMNS`]).
     pub columns: usize,
     /// How wide the whole strap is: the watch's lug width, mm.
     pub width_mm: f64,
-    /// The jump rings between the columns: wire.
+    /// The jump rings between the chains: wire.
     pub ring_gauge: u32,
     /// The wrist, inches.
     pub wrist_in: f64,
@@ -49,31 +48,28 @@ impl Default for Strap {
 }
 
 impl Strap {
-    /// The eyes of two columns overlap by this much: the distance between
-    /// the holes' middles (a ring goes through both).
-    fn eye_gap(&self) -> f64 {
-        self.link.eye_mm * 0.9
+    /// The least the chains can be apart: room for the eyes and rings between, and
+    /// for the barbs not to crowd each other.
+    pub fn min_spacing_mm(&self) -> f64 {
+        (self.link.eye_mm + 1.0).max(self.link.width() * 0.6)
     }
 
-    /// Every rod's length, mm.
-    pub fn rod_mm(&self) -> f64 {
-        let c = self.columns as f64;
-        let overlap = self.link.eye_mm - self.eye_gap();
-        ((self.width_mm + (c - 1.0) * overlap) / c).max(self.link.min_rod_mm())
-    }
-
-    /// The link with that rod.
-    pub fn used_link(&self) -> LinkType {
-        LinkType {
-            rod_mm: self.rod_mm(),
-            ..self.link.clone()
+    /// How far apart the chains' middle lines are, mm.
+    pub fn spacing_mm(&self) -> f64 {
+        if self.columns < 2 {
+            return 0.0;
         }
+        ((self.width_mm - self.link.width()) / (self.columns - 1) as f64).max(self.min_spacing_mm())
     }
 
-    /// How wide it really is (the rods can't be shorter than their eyes).
+    /// How wide it really is (the chains can't be closer than their eyes and barbs allow).
     pub fn width(&self) -> f64 {
-        let c = self.columns as f64;
-        c * self.rod_mm() - (c - 1.0) * (self.link.eye_mm - self.eye_gap())
+        self.link.width() + (self.columns.max(1) - 1) as f64 * self.spacing_mm()
+    }
+
+    /// True when the lugs are narrower than the chains can be packed.
+    pub fn too_narrow(&self) -> bool {
+        self.width() > self.width_mm + 0.05
     }
 
     /// The strap's length, clasp to watch, round the back of the wrist, mm.
@@ -84,7 +80,7 @@ impl Strap {
     /// One column.
     pub fn chain(&self) -> LinkChain {
         LinkChain {
-            link: self.used_link(),
+            link: self.link.clone(),
             length_in: self.strap_mm() / 25.4,
         }
     }
@@ -94,14 +90,14 @@ impl Strap {
         self.chain().count()
     }
 
-    /// Jump rings in all: one between each pair of columns, at each link.
+    /// Jump rings in all: one between each pair of chains, at each link.
     pub fn rings(&self) -> usize {
         (self.columns - 1) * self.count()
     }
 
-    /// A jump ring's middle-line radius: through the middles of both holes.
+    /// A jump ring's centre-line radius: its ends just through the middle of both eyes.
     fn ring_r(&self) -> f64 {
-        self.eye_gap() / 2.0
+        self.spacing_mm() / 2.0 + 0.1
     }
 
     pub fn clamp(&mut self) {
@@ -117,29 +113,36 @@ impl Strap {
     pub fn tubes(&self) -> Vec<Tube> {
         let chain = self.chain();
         let link = &chain.link;
-        let d = gauge_mm(link.gauge);
+        let (w, s) = (link.width(), self.spacing_mm());
         let jd = gauge_mm(self.ring_gauge);
-        let step = link.rod_mm - (link.eye_mm - self.eye_gap());
-        let rc = ((link.eye_mm - d) / 2.0).max(d);
+        let ro = link.eye_mm / 2.0;
         let mut tubes = Vec::new();
         for c in 0..self.columns {
-            let dx = c as f64 * step;
             for i in 0..chain.count() {
-                let mut o = chain.origin(i);
-                o[0] += dx;
-                tubes.extend(link.tubes_flipped(o, i % 2 == 1));
+                for mut t in link.tubes_at(chain.run(i), i % 2 == 1) {
+                    for p in &mut t.pts {
+                        p[0] += c as f64 * s;
+                    }
+                    tubes.push(t);
+                }
             }
         }
-        // A ring through the neighbouring eyes of each pair of columns, on each link.
+        // A ring through the right-hand eyes of neighbouring chains, on each link: flat eyes
+        // take a ring standing up between them; eyes on edge take one lying flat.
         let r = self.ring_r();
         for c in 0..self.columns.saturating_sub(1) {
-            let xm = c as f64 * step + link.rod_mm - link.eye_mm / 2.0 + self.eye_gap() / 2.0;
+            let xm = w / 2.0 + c as f64 * s + s / 2.0;
             for i in 0..chain.count() {
-                let o = chain.origin(i);
+                let y = chain.run(i) + link.rod_mm - ro;
+                let flat_eyes = i % 2 == 0;
                 let pts: Vec<[f64; 3]> = (0..=24)
                     .map(|k| {
                         let t = TAU * k as f64 / 24.0;
-                        [xm + r * t.cos(), o[1] + rc, o[2] + d * 0.45 + r * t.sin()]
+                        if flat_eyes {
+                            [xm + r * t.cos(), y, r * t.sin()]
+                        } else {
+                            [xm + r * t.cos(), y + r * t.sin(), 0.0]
+                        }
                     })
                     .collect();
                 tubes.push(Tube {
@@ -155,10 +158,11 @@ impl Strap {
 
     /// The strap lying flat, as a picture.
     pub fn flat_scene(&self) -> Scene3d {
-        let (w, l) = (self.width(), self.chain().scene().fit_radius.unwrap_or(30.0) * 2.0);
+        let c = self.chain();
+        let (w, l) = (self.width(), c.run(c.count() - 1) + self.link.rod_mm);
         Scene3d {
             tubes: self.tubes(),
-            centre: [w / 2.0, l / 2.0 - 3.0, 0.0],
+            centre: [w / 2.0, l / 2.0, 0.0],
             shell: [w / 2.0, l / 2.0, w / 2.0, 0.0],
             fit_radius: Some((w * w + l * l).sqrt() / 2.0 + 4.0),
             depth_only: true,
@@ -168,17 +172,16 @@ impl Strap {
 
     /// The strap on a wrist, with the watch on top.
     pub fn worn_scene(&self) -> Scene3d {
-        let strap = self.chain().count() as f64 * self.used_link().pitch()[1];
+        let strap = self.chain().count() as f64 * self.link.pitch_mm();
         let round = strap + self.watch_mm;
         let (a, b) = oval_axes(round);
         let oval = OvalPath::new(a, b);
-        let at = |u: f64| oval.at(u);
         let w = self.width();
         let start = self.watch_mm / 2.0;
         let mut tubes = self.tubes();
         for t in &mut tubes {
             for p in &mut t.pts {
-                let (pos, out) = at(start + p[1]);
+                let (pos, out) = oval.at(start + p[1]);
                 // Thickness goes out from the wrist, width along the arm (z).
                 let h = p[2] + gauge_mm(self.link.gauge);
                 *p = [pos[0] + out[0] * h, pos[1] + out[1] * h, p[0] - w / 2.0];
@@ -221,10 +224,10 @@ impl Strap {
             None => wire.push((k, mm)),
         };
         add(name(l.gauge, l.metal), cuts.rod_mm * (n * cols) as f64);
-        if l.hooks > 0 {
+        if l.barbs > 0 {
             add(
-                name(l.hook_gauge, l.hook_metal),
-                cuts.hook_mm * (l.hooks * n * cols) as f64,
+                name(l.barb_gauge, l.barb_metal),
+                cuts.barb_mm * (l.barbs * n * cols) as f64,
             );
         }
         let total: f64 = wire.iter().map(|w| w.1).sum();
@@ -254,10 +257,10 @@ impl Strap {
                 self.wrist_in
             ),
             format!(
-                "{} rods ({:.0} mm each) and {} hooks.",
+                "{} rods ({:.0} mm each) and {} barb coils.",
                 n * cols,
                 l.rod_mm,
-                l.hooks * n * cols
+                l.barbs * n * cols
             ),
             format!("{} jump rings joining the chains.", self.rings()),
         ];
@@ -268,13 +271,13 @@ impl Strap {
             l.metal.key(),
             cuts.rod_mm
         )];
-        if l.hooks > 0 {
+        if l.barbs > 0 {
             cut_list.push(format!(
-                "{} x hook {}ga {}: cut {:.0} mm",
-                l.hooks * n * cols,
-                l.hook_gauge,
-                l.metal.key(),
-                cuts.hook_mm
+                "{} x barb {}ga {}: cut {:.0} mm",
+                l.barbs * n * cols,
+                l.barb_gauge,
+                l.barb_metal.key(),
+                cuts.barb_mm
             ));
         }
         if self.rings() > 0 {
@@ -287,20 +290,12 @@ impl Strap {
             ));
         }
         r.cut_list = cut_list;
-        r.steps = vec![
-            format!(
-                "Make an eye at each end of the {} rods, {:.0} mm from end to end.",
-                n * cols,
-                l.rod_mm
-            ),
-            format!(
-                "Bend the hooks round the shafts and make their eyes {:.0} mm out.",
-                l.hook_reach_mm
-            ),
-            format!("Make {cols} chains of {n} rods, each hung on the one before."),
-            "Join the chains side by side with a jump ring through each pair of neighbouring eyes.".into(),
-            "Fit the clasp at the back and the ends to the watch's lug bars.".into(),
-        ];
+        r.steps = barb_steps(l);
+        r.steps.push(format!("Make {cols} chains of {n} links the same way."));
+        r.steps
+            .push("Join the chains side by side with a jump ring through each pair of neighbouring eyes.".into());
+        r.steps
+            .push("Fit the clasp at the back and the ends to the watch's lug bars.".into());
         r
     }
 
@@ -352,44 +347,45 @@ mod tests {
     #[test]
     fn strap_is_as_wide_as_the_lugs() {
         for columns in 1..=MAX_COLUMNS {
-            for width in [18.0, 20.0, 22.0, 24.0] {
+            for width in [18.0, 20.0, 22.0, 24.0, 30.0] {
                 let s = Strap {
                     columns,
                     width_mm: width,
                     ..Strap::default()
                 };
-                // The rods can't be shorter than their eyes and hooks allow, so a narrow
-                // strap of many columns comes out as wide as they make it.
-                let want = (width + (columns as f64 - 1.0) * (s.link.eye_mm - s.eye_gap())) / columns as f64;
-                if want >= s.link.min_rod_mm() {
-                    assert!(
-                        (s.width() - width).abs() < 0.01,
-                        "{columns} columns {width} mm: {}",
-                        s.width()
-                    );
+                // A narrow strap of many chains can't be packed that close: it comes out wider.
+                if columns == 1 {
+                    // One chain is as wide as its link.
+                    assert!((s.width() - s.link.width()).abs() < 0.01);
+                } else if width >= s.link.width() + (columns - 1) as f64 * s.min_spacing_mm() {
+                    assert!((s.width() - width).abs() < 0.01, "{columns} x {width}: {}", s.width());
+                    assert!(!s.too_narrow());
                 } else {
-                    assert!(s.width() > width);
+                    assert!(s.too_narrow(), "{columns} x {width}");
                 }
-                let width = s.width();
+                // The drawing spans that width (the barbs' tips are the edge; rings sit inside).
                 let xs: Vec<f64> = s.tubes().iter().flat_map(|t| t.pts.iter().map(|p| p[0])).collect();
                 let (lo, hi) = (
                     xs.iter().cloned().fold(f64::MAX, f64::min),
                     xs.iter().cloned().fold(f64::MIN, f64::max),
                 );
-                // The hooks' eyes lean over the rod's ends by a little, the rings by half a wire.
-                assert!(hi - lo < width + 4.0 && hi - lo > width - 2.0, "spans {}", hi - lo);
+                assert!(
+                    hi - lo < s.width() + 1.0 && hi - lo > s.width() - 3.0,
+                    "{columns} x {width}: spans {}",
+                    hi - lo
+                );
             }
         }
     }
 
     #[test]
-    fn rings_tie_the_columns() {
+    fn rings_tie_the_chains() {
         let s = Strap {
             columns: 3,
             ..Strap::default()
         };
         assert_eq!(s.rings(), 2 * s.count());
-        let rings = s.tubes().len() - 3 * s.count() * (1 + s.link.hooks);
+        let rings = s.tubes().len() - 3 * s.count() * (1 + s.link.barbs);
         assert_eq!(rings, s.rings());
         assert!(s
             .report()
@@ -410,16 +406,15 @@ mod tests {
     fn strap_goes_round_the_wrist() {
         let s = Strap::default();
         let scene = s.worn_scene();
-        // The finished piece fits round a wrist: nothing is further out than the oval and the watch.
         let r = scene.fit_radius.unwrap();
         assert!(scene
             .tubes
             .iter()
             .flat_map(|t| t.pts.iter())
             .all(|p| p[0].abs() < r && p[1].abs() < r));
-        // It is longer than the wrist is round, less the watch's gap.
-        let strap = s.count() as f64 * s.used_link().pitch()[1];
-        assert!((strap + s.watch_mm - s.wrist_in * 25.4 - EASE_MM).abs() < s.used_link().pitch()[1]);
+        // It is as long as the wrist is round, less the watch's gap.
+        let strap = s.count() as f64 * s.link.pitch_mm();
+        assert!((strap + s.watch_mm - s.wrist_in * 25.4 - EASE_MM).abs() < s.link.pitch_mm());
         // With a watch the last tube is its case; without, there is none.
         let none = Strap {
             watch_mm: 0.0,
@@ -428,7 +423,6 @@ mod tests {
         .worn_scene();
         assert_eq!(scene.tubes.last().map(|t| t.d), Some(7.0));
         assert_ne!(none.tubes.last().map(|t| t.d), Some(7.0));
-        // The default strap is as wide as asked.
         assert!((s.width() - s.width_mm).abs() < 0.01);
     }
 
@@ -436,12 +430,12 @@ mod tests {
     fn saves_and_loads() {
         let mut s = Strap {
             columns: 3,
-            width_mm: 20.0,
+            width_mm: 24.0,
             wrist_in: 6.5,
             watch_mm: 40.0,
             ..Strap::default()
         };
-        s.link.hooks = 2;
+        s.link.barbs = 3;
         s.clamp();
         assert_eq!(Strap::read(&s.write()), s);
         let wild = Strap::read("[Strap]\ncolumns = 99\nwidth_mm = 1\nwrist_in = 99\n");
