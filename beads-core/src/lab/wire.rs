@@ -73,14 +73,14 @@ pub struct Bend {
 /// A piece of the centre line: a straight, a circular arc, or a finished end (sampled points,
 /// standing for a length worked out exactly).
 #[derive(Clone, Debug)]
-enum Elem {
+pub(crate) enum Elem {
     Line { a: V3, b: V3 },
     Arc { c: V3, u0: V3, ax: V3, r: f64, theta: f64 },
     Poly { pts: Vec<V3>, wire_mm: f64 },
 }
 
 impl Elem {
-    fn length(&self) -> f64 {
+    pub(crate) fn length(&self) -> f64 {
         match self {
             Elem::Line { a, b } => len(sub(*b, *a)),
             Elem::Arc { r, theta, .. } => r * theta,
@@ -89,7 +89,7 @@ impl Elem {
     }
 
     /// The point `t` mm along the element.
-    fn at(&self, t: f64) -> V3 {
+    pub(crate) fn at(&self, t: f64) -> V3 {
         match self {
             Elem::Line { a, b } => {
                 let l = len(sub(*b, *a));
@@ -136,7 +136,7 @@ fn curl_radius(outer_d: f64, d: f64) -> f64 {
 /// The wire a finished end uses, mm: one full circle for a loop, a spiral winding in to the wire's
 /// own size for a spiral. (The sideways step that lets the wire pass beside itself in a picture is
 /// not counted.)
-fn feature_len(f: &EndFeature, d: f64) -> f64 {
+pub(crate) fn feature_len(f: &EndFeature, d: f64) -> f64 {
     match *f {
         EndFeature::Plain => 0.0,
         EndFeature::Loop { outer_d, .. } => TAU * curl_radius(outer_d, d),
@@ -181,6 +181,39 @@ pub(crate) fn feature_points(tip: V3, u: V3, ref_n: V3, d: f64, f: &EndFeature) 
             add(add(c, scale(round, r)), scale(n, lift))
         })
         .collect()
+}
+
+/// The centre line of a run of pieces as points, arcs sampled finely.
+pub(crate) fn elems_centre_line(elems: &[Elem]) -> Vec<V3> {
+    let Some(first) = elems.first() else { return Vec::new() };
+    let mut out = vec![first.at(0.0)];
+    for e in elems {
+        match e {
+            Elem::Line { b, .. } => out.push(*b),
+            Elem::Arc { theta, r, .. } => {
+                let n = (theta / ARC_STEP).ceil().max(1.0) as usize;
+                for k in 1..=n {
+                    out.push(e.at(r * theta * k as f64 / n as f64));
+                }
+            }
+            // Each finished end starts where the straight before (or after) it ends.
+            Elem::Poly { pts, .. } => out.extend(pts.iter().skip(1).copied()),
+        }
+    }
+    out
+}
+
+/// The point `s` mm along a run of pieces (kept inside it); `None` when there are none.
+pub(crate) fn elems_point_at(elems: &[Elem], s: f64) -> Option<V3> {
+    let mut left = if s.is_finite() { s.max(0.0) } else { 0.0 };
+    for e in elems {
+        let l = e.length();
+        if left <= l {
+            return Some(e.at(left));
+        }
+        left -= l;
+    }
+    elems.last().map(|e| e.at(e.length()))
 }
 
 impl WirePart {
@@ -342,29 +375,15 @@ impl WirePart {
     /// The centre line as points, arcs sampled finely.
     pub fn centre_line(&self) -> Vec<V3> {
         let (elems, _) = self.layout();
-        let Some(first) = elems.first() else {
+        if elems.is_empty() {
             return self
                 .nodes
                 .first()
                 .filter(|n| n.p.iter().all(|v| v.is_finite()))
                 .map(|n| vec![n.p])
                 .unwrap_or_default();
-        };
-        let mut out = vec![first.at(0.0)];
-        for e in &elems {
-            match e {
-                Elem::Line { b, .. } => out.push(*b),
-                Elem::Arc { theta, r, .. } => {
-                    let n = (theta / ARC_STEP).ceil().max(1.0) as usize;
-                    for k in 1..=n {
-                        out.push(e.at(r * theta * k as f64 / n as f64));
-                    }
-                }
-                // Each finished end starts where the straight before (or after) it ends.
-                Elem::Poly { pts, .. } => out.extend(pts.iter().skip(1).copied()),
-            }
         }
-        out
+        elems_centre_line(&elems)
     }
 
     /// The bends and finished ends, numbered along the wire from 1.
@@ -414,18 +433,7 @@ impl WirePart {
     /// The point `s` mm along the wire (kept inside the wire).
     pub fn point_at(&self, s: f64) -> V3 {
         let (elems, _) = self.layout();
-        let mut left = if s.is_finite() { s.max(0.0) } else { 0.0 };
-        for e in &elems {
-            let l = e.length();
-            if left <= l {
-                return e.at(left);
-            }
-            left -= l;
-        }
-        match elems.last() {
-            Some(e) => e.at(e.length()),
-            None => self.nodes.first().map_or([0.0; 3], |n| n.p),
-        }
+        elems_point_at(&elems, s).unwrap_or_else(|| self.nodes.first().map_or([0.0; 3], |n| n.p))
     }
 }
 
