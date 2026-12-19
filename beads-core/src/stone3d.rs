@@ -96,6 +96,16 @@ pub struct View3d {
     pub pitch: f64,
 }
 
+/// A point (or direction) turned into view space: round the vertical by `yaw`, then tipped by `pitch`.
+fn view_rotate(view: View3d, v: [f64; 3]) -> [f64; 3] {
+    let (cy, sy) = (view.yaw.cos(), view.yaw.sin());
+    let (cp, sp) = (view.pitch.cos(), view.pitch.sin());
+    let (x, y, z) = (v[0], v[1], v[2]);
+    let (x1, z1) = (x * cy + z * sy, -x * sy + z * cy);
+    let (y2, z2) = (y * cp - z1 * sp, y * sp + z1 * cp);
+    [x1, y2, z2]
+}
+
 pub(crate) fn norm3(v: [f64; 3]) -> [f64; 3] {
     let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-12);
     [v[0] / l, v[1] / l, v[2] / l]
@@ -693,19 +703,20 @@ impl StoneWrap {
 }
 
 impl Scene3d {
+    /// Where a point of the model falls in this view: (x right, y down) in mm from the turning point,
+    /// the same place [`Scene3d::items`] draws it.
+    pub fn project(&self, view: View3d, p: [f64; 3]) -> (f64, f64) {
+        let c = self.centre;
+        let v = view_rotate(view, [p[0] - c[0], p[1] - c[1], p[2] - c[2]]);
+        (v[0], v[1])
+    }
+
     /// Everything to draw from this view, farthest first, in mm (x right,
     /// y down) with the turning point at 0, 0.
     pub fn items(&self, view: View3d) -> Vec<Item3d> {
-        let (cy, sy) = (view.yaw.cos(), view.yaw.sin());
-        let (cp, sp) = (view.pitch.cos(), view.pitch.sin());
         let c = self.centre;
         // Turn a point (or direction) into view space.
-        let rot = |v: [f64; 3]| -> [f64; 3] {
-            let (x, y, z) = (v[0], v[1], v[2]);
-            let (x1, z1) = (x * cy + z * sy, -x * sy + z * cy);
-            let (y2, z2) = (y * cp - z1 * sp, y * sp + z1 * cp);
-            [x1, y2, z2]
-        };
+        let rot = |v: [f64; 3]| view_rotate(view, v);
         let at = |p: [f64; 3]| rot([p[0] - c[0], p[1] - c[1], p[2] - c[2]]);
         // Light from the top left, in front: fixed to the viewer.
         let light = norm3([-0.45, -0.6, 0.65]);
@@ -1035,6 +1046,24 @@ pub fn render3d(scene: &Scene3d, view: View3d, stone: &Rgba, size: u32, bg: [u8;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_matches_the_view_rotation() {
+        let scene = Scene3d {
+            centre: [1.0, 2.0, 3.0],
+            ..Scene3d::default()
+        };
+        let straight = View3d { yaw: 0.0, pitch: 0.0 };
+        let (x, y) = scene.project(straight, [4.0, 6.0, 9.0]);
+        assert!((x - 3.0).abs() < 1e-9 && (y - 4.0).abs() < 1e-9, "{x} {y}");
+        // Turned a quarter about the vertical: a point along x lies straight behind the centre,
+        // and one along z sits to the side by its distance.
+        let side = View3d { yaw: PI / 2.0, pitch: 0.0 };
+        let (x, _) = scene.project(side, [2.0, 2.0, 3.0]);
+        assert!(x.abs() < 1e-9, "{x}");
+        let (x, _) = scene.project(side, [1.0, 2.0, 5.0]);
+        assert!((x - 2.0).abs() < 1e-9, "{x}");
+    }
 
     #[test]
     fn every_style_turns_round() {
