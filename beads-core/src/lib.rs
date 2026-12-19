@@ -10,6 +10,7 @@ pub mod design;
 pub mod design_file;
 pub mod gif;
 pub mod inventory;
+pub mod lab;
 pub mod layers;
 pub mod linkanim;
 pub mod linkchain;
