@@ -236,6 +236,21 @@ impl BeadApp {
             open |= ui.add(colour_button("Open…", FILE_TAN)).clicked();
             save_as |= ui.add(colour_button("Save As…", FILE_TAN)).clicked();
             ui.separator();
+            if ui
+                .add_enabled(self.lab_history.can_undo(), egui::Button::new("Vissza"))
+                .on_hover_text("Ctrl+Z")
+                .clicked()
+            {
+                self.lab_undo();
+            }
+            if ui
+                .add_enabled(self.lab_history.can_redo(), egui::Button::new("Újra"))
+                .on_hover_text("Ctrl+Y")
+                .clicked()
+            {
+                self.lab_redo();
+            }
+            ui.separator();
             ui.selectable_value(&mut self.lab_mode, lab_editor::LabMode::Edit, "Szerkesztő");
             ui.selectable_value(&mut self.lab_mode, lab_editor::LabMode::Decompose, "Szétbontás");
             ui.label(RichText::new("A terv magától mentődik (LabDesign.txt).").small());

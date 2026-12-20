@@ -6,8 +6,12 @@
 
 use super::*;
 use beads_core::lab::design::{Design, PartKind};
+use beads_core::lab::edit::{delete_node, insert_node};
+use beads_core::lab::history::History;
 use beads_core::lab::library::Library;
+use beads_core::lab::pick::{drag_node, pick_node, pick_part, pick_segment};
 use beads_core::lab::scene::design_scene;
+use beads_core::lab::vec3::V3;
 use beads_core::lab::view::View;
 
 const INK: Color32 = Color32::from_rgb(29, 27, 24);
@@ -287,13 +291,206 @@ fn plane_input(ui: &egui::Ui, resp: &egui::Response, rect: Rect, st: &mut LabVie
     pan
 }
 
+/// A drag of one wire point. The design as it was is kept for undo once, when the drag starts, so
+/// the whole drag is one undo step.
+pub(super) struct DragSession {
+    part: usize,
+    node: usize,
+    view: View,
+}
+
+impl DragSession {
+    pub(super) fn start(design: &Design, history: &mut History, part: usize, node: usize, view: View) -> DragSession {
+        history.record(design);
+        DragSession { part, node, view }
+    }
+
+    /// The point follows the pointer to `uv` (the view's two coordinates, mm).
+    pub(super) fn to(&self, design: &mut Design, uv: (f64, f64)) {
+        if let Some(p) = design.parts.get_mut(self.part) {
+            drag_node(p, self.node, self.view, uv);
+        }
+    }
+}
+
+/// A new point on wire `part` where the pointer is: into the segment under it (its depth following
+/// the segment), or, with none there, at the end of the wire (in the end point's depth). The index
+/// of the new point, or none (and nothing recorded) if the part is not a wire.
+pub(super) fn add_point_at(
+    design: &mut Design,
+    history: &mut History,
+    part: usize,
+    view: View,
+    uv: (f64, f64),
+    tol: f64,
+) -> Option<usize> {
+    let p = design.parts.get(part)?;
+    let PartKind::Wire(w) = &p.kind else { return None };
+    let world: Vec<V3> = w.nodes.iter().map(|n| p.place.apply(n.p)).collect();
+    let (index, base) = match pick_segment(p, view, uv, tol) {
+        Some(i) => {
+            let (a, b) = (world[i - 1], world[i]);
+            let (pa, pb) = (view.project(a), view.project(b));
+            let ab = (pb.0 - pa.0, pb.1 - pa.1);
+            let len2 = ab.0 * ab.0 + ab.1 * ab.1;
+            let t = if len2 > 0.0 {
+                (((uv.0 - pa.0) * ab.0 + (uv.1 - pa.1) * ab.1) / len2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            (
+                i,
+                [
+                    a[0] + (b[0] - a[0]) * t,
+                    a[1] + (b[1] - a[1]) * t,
+                    a[2] + (b[2] - a[2]) * t,
+                ],
+            )
+        }
+        None => (world.len(), *world.last()?),
+    };
+    let local = p.place.inverse(view.unproject(base, uv));
+    history.record(design);
+    if let PartKind::Wire(w) = &mut design.parts[part].kind {
+        insert_node(w, index, local);
+    }
+    Some(index)
+}
+
+/// Deletes the point; the reason in words if it cannot be (and then nothing changes or is recorded).
+pub(super) fn delete_picked_node(
+    design: &mut Design,
+    history: &mut History,
+    part: usize,
+    node: usize,
+) -> Result<(), &'static str> {
+    let Some(p) = design.parts.get(part) else {
+        return Err("Nincs ilyen alkatrész.");
+    };
+    let PartKind::Wire(w) = &p.kind else {
+        return Err("Csak a drót pontját lehet törölni.");
+    };
+    if node >= w.nodes.len() {
+        return Err("Nincs kijelölt pont.");
+    }
+    if w.nodes.len() <= 2 {
+        return Err("A drótnak legalább két pontja marad.");
+    }
+    history.record(design);
+    if let PartKind::Wire(w) = &mut design.parts[part].kind {
+        delete_node(w, node);
+    }
+    Ok(())
+}
+
+/// What a click picks: a point of the part already picked comes first, then the part under the
+/// pointer (and its point); empty paper keeps the part and drops the point.
+pub(super) fn click_select(
+    design: &Design,
+    sel: usize,
+    view: View,
+    uv: (f64, f64),
+    tol: f64,
+) -> (usize, Option<usize>) {
+    if let Some(part) = design.parts.get(sel) {
+        if let Some(n) = pick_node(part, view, uv, tol) {
+            return (sel, Some(n));
+        }
+    }
+    match pick_part(design, view, uv, tol) {
+        Some(i) => (i, design.parts.get(i).and_then(|p| pick_node(p, view, uv, tol))),
+        None => (sel, None),
+    }
+}
+
+/// The pick kept to a part and a point that exist ((0, none) for an empty design).
+pub(super) fn keep_selection_valid(design: &Design, sel: usize, node: Option<usize>) -> (usize, Option<usize>) {
+    if design.parts.is_empty() {
+        return (0, None);
+    }
+    let sel = sel.min(design.parts.len() - 1);
+    let node = match (&design.parts[sel].kind, node) {
+        (PartKind::Wire(w), Some(n)) if n < w.nodes.len() => Some(n),
+        _ => None,
+    };
+    (sel, node)
+}
+
+/// Undoes the last change; the new pick, or none if there was nothing to undo.
+pub(super) fn do_undo(
+    design: &mut Design,
+    history: &mut History,
+    sel: usize,
+    node: Option<usize>,
+) -> Option<(usize, Option<usize>)> {
+    let before = history.undo(design)?;
+    *design = before;
+    Some(keep_selection_valid(design, sel, node))
+}
+
+/// Does again what was undone; the new pick, or none if there was nothing to redo.
+pub(super) fn do_redo(
+    design: &mut Design,
+    history: &mut History,
+    sel: usize,
+    node: Option<usize>,
+) -> Option<(usize, Option<usize>)> {
+    let after = history.redo(design)?;
+    *design = after;
+    Some(keep_selection_valid(design, sel, node))
+}
+
 impl BeadApp {
+    /// Undo and redo from the buttons and the keys.
+    pub(super) fn lab_undo(&mut self) {
+        if let Some((s, n)) = do_undo(&mut self.lab_design, &mut self.lab_history, self.lab_sel, self.lab_node) {
+            (self.lab_sel, self.lab_node, self.lab_drag) = (s, n, None);
+            self.lab_rev += 1;
+        }
+    }
+
+    pub(super) fn lab_redo(&mut self) {
+        if let Some((s, n)) = do_redo(&mut self.lab_design, &mut self.lab_history, self.lab_sel, self.lab_node) {
+            (self.lab_sel, self.lab_node, self.lab_drag) = (s, n, None);
+            self.lab_rev += 1;
+        }
+    }
+
+    /// Keeps the picked part's numbers in range after a change.
+    fn lab_clamp_picked(&mut self) {
+        if let Some(p) = self.lab_design.parts.get_mut(self.lab_sel) {
+            p.clamp(&self.lab_lib);
+        }
+    }
+
     /// The editor: the four views, with the parts' list beside them.
     pub(super) fn lab_editor(&mut self, ui: &mut egui::Ui) {
         let avail = ui.available_size();
         let panel_w = 340.0_f32;
         let views_w = (avail.x - panel_w - 16.0).max(200.0);
-        self.lab_sel = self.lab_sel.min(self.lab_design.parts.len().saturating_sub(1));
+        (self.lab_sel, self.lab_node) = keep_selection_valid(&self.lab_design, self.lab_sel, self.lab_node);
+        if !ui.ctx().wants_keyboard_input() {
+            let redo_keys = |i: &mut egui::InputState| {
+                i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::Z)
+                    || i.consume_key(egui::Modifiers::COMMAND, egui::Key::Y)
+            };
+            if ui.input_mut(redo_keys) {
+                self.lab_redo();
+            } else if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z)) {
+                self.lab_undo();
+            }
+            if ui.input(|i| i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace)) {
+                if let Some(n) = self.lab_node {
+                    match delete_picked_node(&mut self.lab_design, &mut self.lab_history, self.lab_sel, n) {
+                        Ok(()) => {
+                            self.lab_node = None;
+                            self.lab_rev += 1;
+                        }
+                        Err(why) => self.status = why.to_string(),
+                    }
+                }
+            }
+        }
         let picked = (!self.lab_design.parts.is_empty()).then_some(self.lab_sel);
         ui.horizontal_top(|ui| {
             ui.vertical(|ui| {
@@ -313,9 +510,56 @@ impl BeadApp {
                 ];
                 for (i, (view, rect)) in flat.into_iter().enumerate() {
                     let resp = ui.interact(rect, ui.id().with(("lab_plane", i)), Sense::click_and_drag());
-                    plane_input(ui, &resp, rect, &mut self.lab_views[i]);
+                    let moved_view = plane_input(ui, &resp, rect, &mut self.lab_views[i]);
                     let (centre, extent) = view_bounds(&self.lab_design, view);
                     let map = PlaneMap::new(rect, &self.lab_views[i], centre, extent);
+                    let tol = 8.0 / map.scale as f64; // 8 pixels, in mm
+                    let uv = resp.interact_pointer_pos().map(|p| map.to_mm(p));
+                    if resp.drag_started_by(egui::PointerButton::Primary) && !moved_view {
+                        if let (Some(uv), Some(part)) = (uv, self.lab_design.parts.get(self.lab_sel)) {
+                            if let Some(n) = pick_node(part, view, uv, tol) {
+                                self.lab_node = Some(n);
+                                self.lab_drag = Some(DragSession::start(
+                                    &self.lab_design,
+                                    &mut self.lab_history,
+                                    self.lab_sel,
+                                    n,
+                                    view,
+                                ));
+                            }
+                        }
+                    }
+                    if let (Some(session), Some(uv)) = (&self.lab_drag, uv) {
+                        if resp.dragged_by(egui::PointerButton::Primary) && !moved_view {
+                            session.to(&mut self.lab_design, uv);
+                            self.lab_rev += 1;
+                        }
+                    }
+                    if resp.drag_stopped() && self.lab_drag.take().is_some() {
+                        self.lab_clamp_picked();
+                    }
+                    if let (true, Some(uv)) = (resp.clicked(), uv) {
+                        match self.lab_tool {
+                            LabTool::Select => {
+                                (self.lab_sel, self.lab_node) =
+                                    click_select(&self.lab_design, self.lab_sel, view, uv, tol);
+                            }
+                            LabTool::AddPoint => {
+                                if let Some(i) = add_point_at(
+                                    &mut self.lab_design,
+                                    &mut self.lab_history,
+                                    self.lab_sel,
+                                    view,
+                                    uv,
+                                    tol,
+                                ) {
+                                    self.lab_node = Some(i);
+                                    self.lab_clamp_picked();
+                                    self.lab_rev += 1;
+                                }
+                            }
+                        }
+                    }
                     let painter = ui.painter_at(rect);
                     paint_plane(
                         &painter,
@@ -468,6 +712,120 @@ mod tests {
             parts: vec![],
         };
         assert_eq!(view_bounds(&empty, View::Front), ((0.0, 0.0), 10.0));
+    }
+
+    fn rod_nodes(d: &Design) -> Vec<[f64; 3]> {
+        match &d.parts[0].kind {
+            PartKind::Wire(w) => w.nodes.iter().map(|n| n.p).collect(),
+            _ => panic!("part 0 is not a wire"),
+        }
+    }
+
+    #[test]
+    fn drag_records_one_undo_step() {
+        let mut d = barbed_link_steel();
+        let original = d.clone();
+        let mut h = History::default();
+        let session = DragSession::start(&d, &mut h, 0, 1, View::Front);
+        for uv in [(1.0, 1.0), (2.0, 2.0), (3.0, 3.0)] {
+            session.to(&mut d, uv);
+        }
+        assert_eq!(rod_nodes(&d)[1], [3.0, 3.0, 0.0]);
+        assert_eq!(h.undo(&d).unwrap(), original);
+        assert!(!h.can_undo(), "one drag is one undo step");
+    }
+
+    #[test]
+    fn add_point_appends_or_inserts() {
+        let mut d = barbed_link_steel();
+        let mut h = History::default();
+        // Near the middle of the rod: the point goes into that segment, its depth following it.
+        assert_eq!(add_point_at(&mut d, &mut h, 0, View::Front, (11.0, 0.2), 1.0), Some(1));
+        let n = rod_nodes(&d);
+        assert_eq!(n.len(), 3);
+        assert!((n[1][0] - 11.0).abs() < 1e-9 && (n[1][1] - 0.2).abs() < 1e-9 && n[1][2].abs() < 1e-9);
+        // Far from the wire: a point is added at the end, in the end point's depth.
+        assert_eq!(add_point_at(&mut d, &mut h, 0, View::Front, (50.0, 40.0), 1.0), Some(3));
+        let n = rod_nodes(&d);
+        assert_eq!((n.len(), n[3]), (4, [50.0, 40.0, 0.0]));
+        // A coil has no points: nothing changes and nothing is recorded.
+        let before = d.clone();
+        let mut other = History::default();
+        assert_eq!(add_point_at(&mut d, &mut other, 1, View::Front, (0.0, 0.0), 1.0), None);
+        assert_eq!(d, before);
+        assert!(!other.can_undo());
+        // Each of the two points was one undo step.
+        assert!(h.undo(&d).is_some() && h.undo(&d).is_some() && h.undo(&d).is_none());
+    }
+
+    #[test]
+    fn delete_refused_at_two_points_sets_a_message() {
+        let mut d = barbed_link_steel();
+        let before = d.clone();
+        let mut h = History::default();
+        assert!(!delete_picked_node(&mut d, &mut h, 0, 0).unwrap_err().is_empty());
+        assert_eq!(d, before);
+        assert!(!h.can_undo());
+        assert!(
+            delete_picked_node(&mut d, &mut h, 1, 0).is_err(),
+            "a coil has no point to delete"
+        );
+        assert!(delete_picked_node(&mut d, &mut h, 0, 9).is_err());
+        add_point_at(&mut d, &mut History::default(), 0, View::Front, (11.0, 0.0), 1.0);
+        let mut h2 = History::default();
+        assert!(delete_picked_node(&mut d, &mut h2, 0, 1).is_ok());
+        assert_eq!(rod_nodes(&d).len(), 2);
+        assert!(h2.can_undo());
+    }
+
+    fn valid(d: &Design, sel: usize, node: Option<usize>) -> bool {
+        if d.parts.is_empty() {
+            return sel == 0 && node.is_none();
+        }
+        sel < d.parts.len()
+            && match (&d.parts[sel].kind, node) {
+                (_, None) => true,
+                (PartKind::Wire(w), Some(n)) => n < w.nodes.len(),
+                _ => false,
+            }
+    }
+
+    #[test]
+    fn undo_after_a_part_removed_keeps_the_selection_valid() {
+        let mut d = barbed_link_steel();
+        let mut h = History::default();
+        h.record(&d);
+        beads_core::lab::edit::remove_part(&mut d, 0);
+        // Part 0 is now a coil: it has no points to be picked.
+        assert_eq!(keep_selection_valid(&d, 0, Some(1)), (0, None));
+        let (s, n) = do_undo(&mut d, &mut h, 0, None).unwrap();
+        assert_eq!(d.parts.len(), 3);
+        assert!(valid(&d, s, n));
+        let (s, n) = do_redo(&mut d, &mut h, 2, Some(7)).unwrap();
+        assert_eq!(d.parts.len(), 2);
+        assert!(valid(&d, s, n), "{s} {n:?}");
+        assert!(do_redo(&mut d, &mut h, s, n).is_none() && do_undo(&mut d, &mut History::default(), 0, None).is_none());
+        let empty = Design {
+            name: String::new(),
+            hold_mm: 3.0,
+            parts: vec![],
+        };
+        assert_eq!(keep_selection_valid(&empty, 5, Some(3)), (0, None));
+    }
+
+    #[test]
+    fn clicking_selects_the_part_then_its_point() {
+        let d = barbed_link_steel();
+        // The rod's first point is at (4, 0): a click there picks the rod and that point.
+        assert_eq!(click_select(&d, 1, View::Front, (4.0, 0.0), 0.6), (0, Some(0)));
+        assert_eq!(click_select(&d, 0, View::Front, (4.0, 0.0), 0.6), (0, Some(0)));
+        // Empty paper keeps the part and drops the point.
+        assert_eq!(click_select(&d, 0, View::Front, (80.0, 80.0), 0.6), (0, None));
+        // A coil's own wire picks the coil, which has no points.
+        let coil = &d.parts[1];
+        let line = coil.centre_line();
+        let (u, v) = View::Front.project(coil.place.apply(line[line.len() / 2]));
+        assert_eq!(click_select(&d, 0, View::Front, (u, v), 0.1), (1, None));
     }
 
     #[test]

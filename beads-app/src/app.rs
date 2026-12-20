@@ -502,6 +502,7 @@ pub struct BeadApp {
     /// the picked part, what a click does, and which way of looking the tab is in.
     lab_views: [lab_editor::LabViewState; 3],
     lab_node: Option<usize>,
+    lab_drag: Option<lab_editor::DragSession>,
     lab_tool: lab_editor::LabTool,
     lab_mode: lab_editor::LabMode,
     lab_rev: u64,
@@ -663,6 +664,7 @@ impl BeadApp {
             lab_history: Default::default(),
             lab_views: [lab_editor::LabViewState::default(); 3],
             lab_node: None,
+            lab_drag: None,
             lab_tool: Default::default(),
             lab_mode: Default::default(),
             lab_rev: 0,
