@@ -6,6 +6,7 @@ pub mod bead;
 pub mod card;
 pub mod coil;
 pub mod design;
+pub mod edit;
 pub mod library;
 pub mod ring;
 pub mod samples;

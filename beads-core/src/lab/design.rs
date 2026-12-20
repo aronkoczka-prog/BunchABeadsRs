@@ -74,6 +74,21 @@ pub struct Design {
 }
 
 impl Part {
+    /// Keeps every field in the range reading a file keeps it in (a damaged value is tamed the same
+    /// way): the part is run through the saved text and read back.
+    pub fn clamp(&mut self, lib: &Library) {
+        let one = Design {
+            name: String::new(),
+            hold_mm: 3.0,
+            parts: vec![self.clone()],
+        };
+        if let Some(p) = Design::read(&one.write(), lib).parts.into_iter().next() {
+            *self = p;
+        }
+    }
+}
+
+impl Part {
     /// The wire in the part, mm (none for a bead).
     pub fn length(&self) -> Option<f64> {
         match &self.kind {
