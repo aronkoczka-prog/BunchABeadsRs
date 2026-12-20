@@ -494,6 +494,12 @@ pub struct BeadApp {
     lab_end: beads_core::lab::card::WireEnd,
     lab_view: View3d,
     lab_zoom: Zoom3d,
+    /// What can be undone in the design, how many changes it has had (to know when to redraw), the
+    /// file it is kept in between runs (`LabDesign.txt` next to the settings), and what was last written.
+    lab_history: beads_core::lab::history::History,
+    lab_rev: u64,
+    lab_path: PathBuf,
+    lab_saved: String,
     layered: beads_core::layers::Layered,
     links_worn: bool,
     links_cache: Option<(String, Scene3d)>,
@@ -647,6 +653,10 @@ impl BeadApp {
             lab_end: beads_core::lab::card::WireEnd::Start,
             lab_view: View3d { yaw: 0.5, pitch: -0.6 },
             lab_zoom: Zoom3d::FIT,
+            lab_history: Default::default(),
+            lab_rev: 0,
+            lab_path: PathBuf::new(),
+            lab_saved: String::new(),
             layered: Default::default(),
             links_worn: false,
             links_cache: None,
@@ -676,6 +686,11 @@ impl BeadApp {
                 );
             }
         }
+        app.lab_path = app.settings_path.with_file_name("LabDesign.txt");
+        if let Ok(text) = platform::read_to_string(&app.lab_path) {
+            lab_tab::apply_lab_text(&mut app.lab_design, &mut app.lab_history, &text, &app.lab_lib);
+        }
+        app.lab_saved = app.lab_design.write();
         app.links_path = app.settings_path.with_file_name("LinkDesign.txt");
         if let Ok(text) = platform::read_to_string(&app.links_path) {
             app.apply_links_text(&text);
@@ -8018,6 +8033,7 @@ impl eframe::App for BeadApp {
                 }
                 Pick::WireDesign => self.open_wire(&path),
                 Pick::LinkDesign => self.open_links(&path),
+                Pick::LabDesign => self.open_lab(&path),
             }
         }
         self.frame_start = self.design.clone();

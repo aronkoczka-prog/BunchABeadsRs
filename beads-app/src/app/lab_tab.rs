@@ -4,7 +4,9 @@
 
 use super::*;
 use beads_core::lab::card::{card, ruler_ticks, Card, WireEnd};
-use beads_core::lab::design::{Mark, MarkKind};
+use beads_core::lab::design::{Design, Mark, MarkKind};
+use beads_core::lab::history::History;
+use beads_core::lab::library::Library;
 use beads_core::lab::scene::scene_from;
 
 const INK: Color32 = Color32::from_rgb(29, 27, 24);
@@ -167,8 +169,89 @@ fn paint_strip(painter: &egui::Painter, area: Rect, c: &Card) {
     }
 }
 
+/// Reads a saved design into `design`, forgetting what could be undone (it was about another
+/// design). Text that is not a Wire Lab design changes nothing and returns false.
+pub(super) fn apply_lab_text(design: &mut Design, history: &mut History, text: &str, lib: &Library) -> bool {
+    if !text.contains("[Lab]") {
+        return false;
+    }
+    *design = Design::read(text, lib);
+    history.clear();
+    true
+}
+
 impl BeadApp {
+    /// Opens a saved design.
+    pub(super) fn open_lab(&mut self, path: &Path) {
+        let text = match platform::read_to_string(path) {
+            Ok(t) => t,
+            Err(e) => {
+                self.status = format!("Could not open {}: {e}", path.display());
+                return;
+            }
+        };
+        self.status = if apply_lab_text(&mut self.lab_design, &mut self.lab_history, &text, &self.lab_lib) {
+            self.lab_sel = 0;
+            self.lab_rev += 1;
+            self.tab = Tab::WireLab;
+            format!("Opened {}", path.display())
+        } else {
+            format!("{} isn't a Wire Lab design.", path.display())
+        };
+    }
+
+    fn lab_save_as(&mut self) {
+        let dir = self.bookmarks_dir(true);
+        let Some(path) = platform::save_file("WireLab.txt", Filter("Wire Lab design", &["txt"]), dir.as_deref()) else {
+            return;
+        };
+        self.status = match platform::write(&path, self.lab_design.write()) {
+            Ok(()) => format!("Saved {}", path.display()),
+            Err(e) => format!("Could not save {}: {e}", path.display()),
+        };
+    }
+
+    /// Keeps the design in its file between runs (not while the pointer is down, so not mid-drag).
+    fn save_lab_autosave(&mut self, ctx: &egui::Context) {
+        if ctx.input(|i| i.pointer.any_down()) {
+            return;
+        }
+        let text = self.lab_design.write();
+        if text == self.lab_saved {
+            return;
+        }
+        if let Some(dir) = self.lab_path.parent() {
+            let _ = platform::create_dir_all(dir);
+        }
+        if let Err(e) = platform::write(&self.lab_path, &text) {
+            self.status = format!("Could not save {}: {e}", self.lab_path.display());
+        }
+        self.lab_saved = text;
+    }
+
     pub(super) fn lab_tab(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let (mut open, mut save_as) = (false, false);
+        ui.horizontal(|ui| {
+            open |= ui.add(colour_button("Open…", FILE_TAN)).clicked();
+            save_as |= ui.add(colour_button("Save As…", FILE_TAN)).clicked();
+            ui.label(RichText::new("A terv magától mentődik (LabDesign.txt).").small());
+        });
+        if open {
+            let dir = self.bookmarks_dir(false);
+            if let Some(path) = platform::pick_file(
+                &ctx,
+                Pick::LabDesign,
+                Filter("Wire Lab design", &["txt"]),
+                dir.as_deref(),
+            ) {
+                self.open_lab(&path);
+            }
+        }
+        if save_as {
+            self.lab_save_as();
+        }
+        self.save_lab_autosave(&ctx);
         let c = card(&self.lab_design, &self.lab_lib, self.lab_sel, self.lab_end);
         let full = ui.available_size();
         ui.horizontal_top(|ui| {
@@ -290,8 +373,33 @@ impl BeadApp {
 mod tests {
     use super::*;
     use beads_core::lab::design::{Design, Part, PartKind, Placement, WirePart};
+    use beads_core::lab::history::History;
     use beads_core::lab::library::Library;
     use beads_core::lab::samples::barbed_link_steel;
+
+    #[test]
+    fn opening_a_file_replaces_the_design_and_clears_history() {
+        let lib = Library::default_set();
+        let mut design = barbed_link_steel();
+        let mut history = History::default();
+        history.record(&design);
+        assert!(history.can_undo());
+        let other = Design {
+            name: "Másik".into(),
+            hold_mm: 2.0,
+            parts: vec![],
+        };
+        assert!(apply_lab_text(&mut design, &mut history, &other.write(), &lib));
+        assert_eq!(design, other);
+        assert!(!history.can_undo() && !history.can_redo());
+        // Something that is not a design leaves the design and its history as they were.
+        let before = design.clone();
+        history.record(&design);
+        assert!(!apply_lab_text(&mut design, &mut history, "ez nem terv", &lib));
+        assert!(!apply_lab_text(&mut design, &mut history, "", &lib));
+        assert_eq!(design, before);
+        assert!(history.can_undo());
+    }
 
     /// Draws a part's card (the straightened wire, the finished part and the numbers on it) into
     /// a headless egui, as the tab does.
