@@ -13,6 +13,7 @@ pub mod pick;
 pub mod ring;
 pub mod samples;
 pub mod scene;
+pub mod steps;
 pub mod vec3;
 pub mod view;
 pub mod wire;

@@ -5,9 +5,11 @@
 //! file never breaks the program.
 
 use super::bead::BeadPart;
+use super::card::WireEnd;
 use super::coil::CoilPart;
 use super::library::Library;
 use super::ring::RingPart;
+use super::steps::{Step, StepPart, MAX_DONE, MAX_STEPS};
 use super::vec3::{add, rotate_about, sub, V3};
 pub use super::wire::{EndFeature, Mark, MarkKind, Node, WirePart};
 use std::f64::consts::TAU;
@@ -71,6 +73,8 @@ pub struct Design {
     /// Wire left at each end of every wire part for holding it while it is worked, mm.
     pub hold_mm: f64,
     pub parts: Vec<Part>,
+    /// The assembly order the designer made (empty until they make one).
+    pub steps: Vec<Step>,
 }
 
 impl Part {
@@ -80,6 +84,7 @@ impl Part {
         let one = Design {
             name: String::new(),
             hold_mm: 3.0,
+            steps: vec![],
             parts: vec![self.clone()],
         };
         if let Some(p) = Design::read(&one.write(), lib).parts.into_iter().next() {
@@ -251,6 +256,31 @@ fn v3_parse(s: Option<&str>, limit: f64) -> V3 {
     ]
 }
 
+/// Puts a step that was being read on the list (up to the limit).
+fn finish_step(steps: &mut Vec<Step>, step: &mut Option<Step>) {
+    if let Some(s) = step.take() {
+        if steps.len() < MAX_STEPS {
+            steps.push(s);
+        }
+    }
+}
+
+/// `<index> <done> <s|e> <x> <y> <z>`
+fn step_part_parse(v: &str) -> Option<StepPart> {
+    let t: Vec<&str> = v.split_whitespace().collect();
+    let part = t.first()?.parse::<usize>().ok()?;
+    Some(StepPart {
+        part,
+        done: num(t.get(1).copied(), 0.0, 0.0, MAX_DONE as f64) as usize,
+        from: if t.get(2) == Some(&"e") {
+            WireEnd::End
+        } else {
+            WireEnd::Start
+        },
+        offset: v3_parse(Some(&t.get(3..).unwrap_or(&[]).join(" ")), 10_000.0),
+    })
+}
+
 /// The most nodes in one wire, and parts in one design, that are read from a file.
 const MAX_NODES: usize = 2000;
 const MAX_PARTS: usize = 200;
@@ -393,6 +423,29 @@ impl Design {
                 }
             }
         }
+        for st in &self.steps {
+            t += &format!(
+                "[Step]
+name = {}
+note = {}
+",
+                esc(&st.name),
+                esc(&st.note)
+            );
+            for p in &st.parts {
+                let from = match p.from {
+                    WireEnd::Start => "s",
+                    WireEnd::End => "e",
+                };
+                t += &format!(
+                    "part = {} {} {from} {}
+",
+                    p.part,
+                    p.done,
+                    v3_text(p.offset)
+                );
+            }
+        }
         t
     }
 
@@ -404,8 +457,10 @@ impl Design {
             name: String::new(),
             hold_mm: 3.0,
             parts: Vec::new(),
+            steps: Vec::new(),
         };
-        let mut section = 0; // 1: [Lab], 2: [Part]
+        let mut section = 0; // 1: [Lab], 2: [Part], 3: [Step]
+        let mut step: Option<Step> = None;
         let mut pairs: Vec<(String, String)> = Vec::new();
         let flush = |pairs: &mut Vec<(String, String)>, parts: &mut Vec<Part>| {
             if !pairs.is_empty() && parts.len() < MAX_PARTS {
@@ -418,16 +473,26 @@ impl Design {
             match raw.trim() {
                 "[Lab]" => {
                     flush(&mut pairs, &mut design.parts);
+                    finish_step(&mut design.steps, &mut step);
                     section = 1;
                     continue;
                 }
                 "[Part]" => {
                     flush(&mut pairs, &mut design.parts);
+                    finish_step(&mut design.steps, &mut step);
                     section = 2;
+                    continue;
+                }
+                "[Step]" => {
+                    flush(&mut pairs, &mut design.parts);
+                    finish_step(&mut design.steps, &mut step);
+                    step = Some(Step::default());
+                    section = 3;
                     continue;
                 }
                 s if s.starts_with('[') => {
                     flush(&mut pairs, &mut design.parts);
+                    finish_step(&mut design.steps, &mut step);
                     section = 0;
                     continue;
                 }
@@ -439,10 +504,19 @@ impl Design {
                 (1, "name") => design.name = unesc(v),
                 (1, "hold_mm") => design.hold_mm = num(Some(v), 3.0, 0.0, 50.0),
                 (2, _) => pairs.push((k.to_string(), v.to_string())),
+                (3, "name") => step.iter_mut().for_each(|s| s.name = unesc(v)),
+                (3, "note") => step.iter_mut().for_each(|s| s.note = unesc(v)),
+                (3, "part") => {
+                    if let Some(s) = step.as_mut() {
+                        s.parts.extend(step_part_parse(v));
+                    }
+                }
                 _ => {}
             }
         }
         flush(&mut pairs, &mut design.parts);
+        finish_step(&mut design.steps, &mut step);
+        super::steps::tame(&mut design);
         design
     }
 }
@@ -477,6 +551,7 @@ mod tests {
         Design {
             name: "Minta".into(),
             hold_mm: 3.0,
+            steps: vec![],
             parts: vec![
                 Part {
                     name: "Rúd".into(),

@@ -665,6 +665,7 @@ mod tests {
         let empty = Design {
             name: String::new(),
             hold_mm: 3.0,
+            steps: vec![],
             parts: vec![],
         };
         for design in [barbed_link_steel(), empty] {
@@ -749,6 +750,7 @@ mod tests {
         let empty = Design {
             name: String::new(),
             hold_mm: 3.0,
+            steps: vec![],
             parts: vec![],
         };
         assert_eq!(view_bounds(&empty, View::Front), ((0.0, 0.0), 10.0));
@@ -876,6 +878,7 @@ mod tests {
         let empty = Design {
             name: String::new(),
             hold_mm: 3.0,
+            steps: vec![],
             parts: vec![],
         };
         assert_eq!(keep_selection_valid(&empty, 5, Some(3)), (0, None));

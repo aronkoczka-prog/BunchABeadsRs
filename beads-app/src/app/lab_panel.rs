@@ -415,6 +415,7 @@ mod tests {
         let empty = Design {
             name: String::new(),
             hold_mm: 3.0,
+            steps: vec![],
             parts: vec![],
         };
         for design in [base, empty] {

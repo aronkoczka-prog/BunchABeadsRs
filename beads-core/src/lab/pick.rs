@@ -118,6 +118,7 @@ mod tests {
         Design {
             name: String::new(),
             hold_mm: 3.0,
+            steps: vec![],
             parts,
         }
     }

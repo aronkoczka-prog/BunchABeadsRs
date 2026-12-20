@@ -63,6 +63,7 @@ mod tests {
         Design {
             name: name.into(),
             hold_mm: 3.0,
+            steps: vec![],
             parts: vec![],
         }
     }

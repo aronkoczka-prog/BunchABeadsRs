@@ -59,6 +59,7 @@ pub fn barbed_link(spec: &BarbedSpec) -> Design {
     Design {
         name: "Tüskés szem".into(),
         hold_mm: 3.0,
+        steps: vec![],
         parts,
     }
 }

@@ -165,6 +165,7 @@ mod tests {
         Design {
             name: "T".into(),
             hold_mm: 3.0,
+            steps: vec![],
             parts: vec![Part {
                 name: "W".into(),
                 kind: PartKind::Wire(w),
@@ -260,6 +261,7 @@ mod tests {
         let d = Design {
             name: "T".into(),
             hold_mm: 3.0,
+            steps: vec![],
             parts: vec![Part {
                 name: "B".into(),
                 kind: PartKind::Bead(BeadPart {

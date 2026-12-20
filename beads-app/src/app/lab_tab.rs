@@ -467,6 +467,7 @@ mod tests {
         let other = Design {
             name: "Másik".into(),
             hold_mm: 2.0,
+            steps: vec![],
             parts: vec![],
         };
         assert!(apply_lab_text(&mut design, &mut history, &other.write(), &lib));
@@ -524,6 +525,7 @@ mod tests {
         let empty = Design {
             name: "T".into(),
             hold_mm: 3.0,
+            steps: vec![],
             parts: vec![Part {
                 name: "Üres".into(),
                 kind: PartKind::Wire(WirePart::new(1.0, 0, &[])),

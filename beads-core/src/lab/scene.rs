@@ -171,6 +171,7 @@ mod tests {
         let d = Design {
             name: String::new(),
             hold_mm: 3.0,
+            steps: vec![],
             parts: vec![],
         };
         let s = design_scene(&d, &Library::default_set(), None);
@@ -204,6 +205,7 @@ mod tests {
         let d = Design {
             name: String::new(),
             hold_mm: 3.0,
+            steps: vec![],
             parts: vec![Part {
                 name: "B".into(),
                 kind: PartKind::Bead(BeadPart {
