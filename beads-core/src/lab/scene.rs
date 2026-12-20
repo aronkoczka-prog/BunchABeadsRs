@@ -41,7 +41,7 @@ pub fn scene_from(tubes: Vec<Tube>, beads: Vec<([f64; 3], f64, [u8; 3])>) -> Sce
 }
 
 /// A colour blended 55% of the way to light grey, to stand back behind the part being worked on.
-fn dimmed(c: [u8; 3]) -> [u8; 3] {
+pub(crate) fn dimmed(c: [u8; 3]) -> [u8; 3] {
     let grey = [200.0, 200.0, 205.0];
     [0, 1, 2].map(|i| (c[i] as f64 * 0.45 + grey[i] * 0.55).round() as u8)
 }
@@ -49,7 +49,7 @@ fn dimmed(c: [u8; 3]) -> [u8; 3] {
 /// `pts` with extra points along every segment longer than `step`, so none is longer. The painter
 /// sorts a tube in pieces cut at its points; a long straight piece (a rod's shaft) would be sorted
 /// as one by its middle depth, and a coil wound on it would be drawn wrongly over or under it.
-fn densify(pts: &[[f64; 3]], step: f64) -> Vec<[f64; 3]> {
+pub(crate) fn densify(pts: &[[f64; 3]], step: f64) -> Vec<[f64; 3]> {
     let mut out = Vec::with_capacity(pts.len());
     for w in pts.windows(2) {
         out.push(w[0]);
@@ -125,8 +125,13 @@ mod tests {
             for t in design_scene(&d, &lib, picked).tubes {
                 let step = (t.d / 2.0).max(0.25);
                 for w in t.pts.windows(2) {
-                    let l = ((w[1][0] - w[0][0]).powi(2) + (w[1][1] - w[0][1]).powi(2) + (w[1][2] - w[0][2]).powi(2)).sqrt();
-                    assert!(l <= step + 1e-6, "a {l:.2} mm segment of a {:.2} mm wire (more than half its thickness)", t.d);
+                    let l = ((w[1][0] - w[0][0]).powi(2) + (w[1][1] - w[0][1]).powi(2) + (w[1][2] - w[0][2]).powi(2))
+                        .sqrt();
+                    assert!(
+                        l <= step + 1e-6,
+                        "a {l:.2} mm segment of a {:.2} mm wire (more than half its thickness)",
+                        t.d
+                    );
                 }
             }
         }
@@ -148,7 +153,10 @@ mod tests {
                 })
                 .collect();
             let alternations = order.windows(2).filter(|w| w[0] != w[1]).count();
-            assert!(alternations >= 6, "{view:?}: rod and coil alternate only {alternations} times; the coil does not wind round the rod");
+            assert!(
+                alternations >= 6,
+                "{view:?}: rod and coil alternate only {alternations} times; the coil does not wind round the rod"
+            );
         }
     }
 

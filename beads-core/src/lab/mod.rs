@@ -7,6 +7,7 @@ pub mod card;
 pub mod coil;
 pub mod design;
 pub mod edit;
+pub mod explode;
 pub mod history;
 pub mod library;
 pub mod partial;
