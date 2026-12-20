@@ -133,6 +133,16 @@ impl Part {
         }
     }
 
+    /// The marks, each with the point at the middle of it (the part's own frame), from one
+    /// layout rather than one per mark.
+    pub fn marks_with_points(&self) -> Vec<(Mark, V3)> {
+        match &self.kind {
+            PartKind::Wire(w) => w.marks_with_points(),
+            PartKind::Coil(c) => c.marks_with_points(),
+            PartKind::Ring(_) | PartKind::Bead(_) => Vec::new(),
+        }
+    }
+
     /// The centre line in the part's own frame (empty for a bead).
     pub fn centre_line(&self) -> Vec<V3> {
         match &self.kind {
@@ -388,6 +398,8 @@ impl Design {
 
     /// Reads what [`Design::write`] made. `lib` keeps material indexes inside the library.
     pub fn read(text: &str, lib: &Library) -> Design {
+        // A file saved with a byte order mark (older Notepad) starts with an invisible character.
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let mut design = Design {
             name: String::new(),
             hold_mm: 3.0,
@@ -531,6 +543,33 @@ mod tests {
         };
         let q = pl.apply([10.0, 0.0, 0.0]);
         assert!((0..3).all(|i| (q[i] - [1.0, 12.0, 3.0][i]).abs() < 1e-9), "{q:?}");
+    }
+
+    #[test]
+    fn marks_with_points_agrees_with_point_at() {
+        let mut d = sample();
+        d.parts.push(crate::lab::samples::barbed_link_steel().parts[0].clone());
+        for p in &d.parts {
+            let both = p.marks_with_points();
+            assert_eq!(both.iter().map(|b| b.0).collect::<Vec<_>>(), p.marks());
+            for (m, at) in both {
+                let want = p.point_at((m.s + m.s_end) / 2.0);
+                assert!(
+                    (0..3).all(|i| (at[i] - want[i]).abs() < 1e-9),
+                    "{}: mark {} {at:?} vs {want:?}",
+                    p.name,
+                    m.n
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn read_ignores_a_byte_order_mark() {
+        let lib = Library::default_set();
+        let d = sample();
+        let with_bom = format!("\u{feff}{}", d.write());
+        assert_eq!(Design::read(&with_bom, &lib), d);
     }
 
     #[test]

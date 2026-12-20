@@ -104,10 +104,10 @@ impl Card {
         let cut = self.cut_mm.unwrap_or(0.0);
         let hold = self.hold_mm;
         let mut rows: Vec<(Mark, V3)> = part
-            .marks()
+            .marks_with_points()
             .into_iter()
-            .map(|m| {
-                let point = part.place.apply(part.point_at((m.s + m.s_end) / 2.0));
+            .map(|(m, at)| {
+                let point = part.place.apply(at);
                 let (a, b) = (m.s + hold, m.s_end + hold);
                 let m = match end {
                     WireEnd::Start => Mark { s: a, s_end: b, ..m },

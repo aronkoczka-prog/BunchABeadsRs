@@ -141,6 +141,15 @@ impl CoilPart {
         elems_point_at(&self.pieces(), s).unwrap_or([0.0; 3])
     }
 
+    /// The marks, each with the point on the wire at the middle of it, from one set of pieces.
+    pub fn marks_with_points(&self) -> Vec<(Mark, V3)> {
+        let pieces = self.pieces();
+        self.marks()
+            .into_iter()
+            .map(|m| (m, elems_point_at(&pieces, (m.s + m.s_end) / 2.0).unwrap_or([0.0; 3])))
+            .collect()
+    }
+
     /// Tail, coil, tail, numbered along the wire.
     pub fn marks(&self) -> Vec<Mark> {
         let (la, lb) = (feature_len(&self.end_a, self.d), feature_len(&self.end_b, self.d));

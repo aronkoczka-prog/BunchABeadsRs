@@ -17,8 +17,9 @@ pub struct Node {
 
 /// How a wire's end is finished. A loop (an eye) or a spiral is made by turning the wire at the
 /// end of its straight and curling it round in a plane: `outer_d` is the curl's outside diameter,
-/// `plane_deg` turns that plane about the wire (0 is the plane of the last bend, or, for a wire
-/// with none, the plane whose normal is [`any_perpendicular`] to the wire).
+/// `plane_deg` turns that plane about the wire (0 is the plane of the nearest bend: the first for a
+/// start feature, the last for an end one; for a wire with none, the plane whose normal is
+/// [`any_perpendicular`] to the wire).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum EndFeature {
     Plain,
@@ -67,7 +68,10 @@ pub struct Bend {
     pub s_end: f64,
     pub angle_deg: f64,
     pub roll_deg: f64,
+    /// The radius the bend ended up with (kept smaller when two arcs share a short straight) and the
+    /// one that was asked for.
     pub radius: f64,
+    pub requested: f64,
 }
 
 /// A piece of the centre line: a straight, a circular arc, or a finished end (sampled points,
@@ -286,7 +290,7 @@ impl WirePart {
             f
         };
         for k in 1..pts.len() - 1 {
-            let (orig, p, _) = pts[k];
+            let (orig, p, requested) = pts[k];
             let a = unit(sub(p, pts[k - 1].1));
             let b = unit(sub(pts[k + 1].1, p));
             let theta = dot(a, b).clamp(-1.0, 1.0).acos();
@@ -334,6 +338,7 @@ impl WirePart {
                 angle_deg: theta.to_degrees(),
                 roll_deg: roll,
                 radius: r_eff,
+                requested: requested.max(0.0),
             });
             if normal.is_some() {
                 prev_normal = normal;
@@ -409,6 +414,19 @@ impl WirePart {
     /// The bends and finished ends, numbered along the wire from 1.
     pub fn marks(&self) -> Vec<Mark> {
         let (elems, bends) = self.layout();
+        self.marks_from(&elems, &bends)
+    }
+
+    /// The marks, each with the point on the wire at the middle of it, from one layout.
+    pub fn marks_with_points(&self) -> Vec<(Mark, V3)> {
+        let (elems, bends) = self.layout();
+        self.marks_from(&elems, &bends)
+            .into_iter()
+            .map(|m| (m, elems_point_at(&elems, (m.s + m.s_end) / 2.0).unwrap_or([0.0; 3])))
+            .collect()
+    }
+
+    fn marks_from(&self, elems: &[Elem], bends: &[Bend]) -> Vec<Mark> {
         if elems.is_empty() {
             return Vec::new();
         }
@@ -438,7 +456,15 @@ impl WirePart {
     /// The point `s` mm along the wire (kept inside the wire).
     pub fn point_at(&self, s: f64) -> V3 {
         let (elems, _) = self.layout();
-        elems_point_at(&elems, s).unwrap_or_else(|| self.nodes.first().map_or([0.0; 3], |n| n.p))
+        elems_point_at(&elems, s).unwrap_or_else(|| {
+            self.nodes.first().map_or([0.0; 3], |n| {
+                if n.p.iter().all(|v| v.is_finite()) {
+                    n.p
+                } else {
+                    [0.0; 3]
+                }
+            })
+        })
     }
 }
 
@@ -519,6 +545,36 @@ mod tests {
         let w = wire(&[[0.0, 0.0, 0.0], [5.0, 0.0, 0.0], [10.0, 0.0, 0.0]]);
         assert!(w.bends().is_empty());
         assert!((w.length() - 10.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn requested_radius_is_reported() {
+        let w = rounded(
+            &[[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [10.0, 3.0, 0.0], [20.0, 3.0, 0.0]],
+            5.0,
+        );
+        let b = w.bends();
+        assert_eq!(b.len(), 2);
+        assert!(b.iter().all(|x| x.requested == 5.0 && x.radius < 5.0));
+        // A bend that got all it asked for reports the same number twice.
+        let sharp = wire(&RIGHT_ANGLE);
+        assert_eq!((sharp.bends()[0].requested, sharp.bends()[0].radius), (0.0, 0.0));
+    }
+
+    #[test]
+    fn exact_reversal_is_finite() {
+        let w = rounded(&[[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 0.0, 0.0]], 1.0);
+        let b = w.bends();
+        assert_eq!(b.len(), 1);
+        assert!((b[0].angle_deg - 180.0).abs() < 1e-6 && b[0].radius == 0.0);
+        assert!([b[0].s_start, b[0].s_end, b[0].roll_deg].iter().all(|v| v.is_finite()));
+        assert!((w.length() - 20.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_wire_of_unusable_points_has_a_finite_point_at() {
+        let w = wire(&[[f64::NAN, 0.0, 0.0], [f64::INFINITY, 1.0, 1.0]]);
+        assert_eq!(w.point_at(3.0), [0.0, 0.0, 0.0]);
     }
 
     #[test]
