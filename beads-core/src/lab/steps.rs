@@ -30,8 +30,12 @@ pub struct Step {
 }
 
 /// A new step at the end: a copy of the last step's parts (the first step is empty), named
-/// "Lépés N" with the lowest N not yet used. Returns its index.
+/// "Lépés N" with the lowest N not yet used. Returns its index. At `MAX_STEPS` nothing is added (the
+/// file would not keep more) and the last step's index is returned.
 pub fn add_step(design: &mut Design) -> usize {
+    if design.steps.len() >= MAX_STEPS {
+        return design.steps.len() - 1;
+    }
     let name = (1..)
         .map(|n| format!("Lépés {n}"))
         .find(|name| !design.steps.iter().any(|s| &s.name == name))
@@ -230,6 +234,17 @@ mod tests {
         assert_eq!(d.steps[2].parts, d.steps[1].parts);
         let mut empty = barbed_link_steel();
         assert!(empty.steps.is_empty() && add_step(&mut empty) == 0 && empty.steps[0].parts.is_empty());
+    }
+
+    #[test]
+    fn steps_stop_at_the_limit_a_file_keeps() {
+        let mut d = barbed_link_steel();
+        for _ in 0..MAX_STEPS + 5 {
+            add_step(&mut d);
+        }
+        assert_eq!(d.steps.len(), MAX_STEPS);
+        assert_eq!(Design::read(&d.write(), &Library::default_set()).steps.len(), MAX_STEPS);
+        assert_eq!(add_step(&mut d), MAX_STEPS - 1);
     }
 
     #[test]

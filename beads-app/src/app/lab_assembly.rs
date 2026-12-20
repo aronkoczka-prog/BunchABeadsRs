@@ -10,7 +10,7 @@ use beads_core::lab::design::{Design, PartKind};
 use beads_core::lab::explode::{auto_explode, step_scene};
 use beads_core::lab::history::History;
 use beads_core::lab::library::Library;
-use beads_core::lab::steps::{add_step, move_step, part_state_mut, remove_step, set_present};
+use beads_core::lab::steps::{add_step, move_step, part_state_mut, remove_step, set_present, MAX_STEPS};
 use std::f64::consts::TAU;
 
 /// The geometry warnings of a design as lines of names and measured numbers.
@@ -41,7 +41,7 @@ pub(super) fn steps_panel(
     };
     let n = design.steps.len();
     ui.horizontal_wrapped(|ui| {
-        if ui.button("+ Lépés").clicked() {
+        if ui.add_enabled(n < MAX_STEPS, egui::Button::new("+ Lépés")).clicked() {
             t.discrete(ui.id().with("add_step"));
             *step = add_step(design);
         }
@@ -99,7 +99,13 @@ pub(super) fn steps_panel(
             ui.horizontal_wrapped(|ui| {
                 if *is_wire {
                     ui.label("kész jelölés:");
-                    t.seen(&ui.add(egui::DragValue::new(&mut sp.done).range(0..=*marks)));
+                    t.seen(
+                        &ui.add(
+                            egui::DragValue::new(&mut sp.done)
+                                .range(0..=*marks)
+                                .clamp_existing_to_range(false),
+                        ),
+                    );
                     ui.label(format!("/ {marks}, innen:"));
                     egui::ComboBox::from_id_salt(("from", s, pi))
                         .selected_text(if sp.from == WireEnd::Start {
@@ -242,6 +248,27 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn looking_at_a_step_does_not_change_it_or_the_undo_history() {
+        // The step says 7 marks done on a wire that has 2 (the wire was edited since).
+        let mut d = rod_then_coil(7, 7);
+        let before = d.clone();
+        let (mut step, mut history, mut gesture) = (1, History::default(), Gesture::default());
+        let ctx = egui::Context::default();
+        for _ in 0..3 {
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    assert!(
+                        !steps_panel(ui, &mut d, &mut step, &mut history, &mut gesture),
+                        "nothing was edited"
+                    );
+                });
+            });
+        }
+        assert_eq!(d, before);
+        assert!(!history.can_undo());
     }
 
     #[test]
