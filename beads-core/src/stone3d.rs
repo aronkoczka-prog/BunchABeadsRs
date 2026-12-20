@@ -791,7 +791,9 @@ impl Scene3d {
             // Pieces of a few mm, never on both sides at once: short enough to sort
             // well against what they pass over, long enough to look smooth.
             // Thin wire in tight turns is cut finer, so its turns sort well.
-            let piece = if tb.d < 0.6 {
+            let piece = if self.depth_only {
+                (tb.d * 0.8).max(0.5)
+            } else if tb.d < 0.6 {
                 (tb.d * 3.0).max(1.0)
             } else {
                 4.0

@@ -78,7 +78,7 @@ pub fn design_scene(design: &Design, lib: &Library, selected: Option<usize>) -> 
             _ => {
                 let d = part.wire_d().unwrap_or(1.0);
                 let line: Vec<[f64; 3]> = part.centre_line().iter().map(|&p| part.place.apply(p)).collect();
-                let line = densify(&line, d.max(0.5));
+                let line = densify(&line, (d / 2.0).max(0.25));
                 if line.len() >= 2 {
                     let rgb = part.material().map_or([128; 3], |m| lib.material(m).rgb);
                     tubes.push(Tube {
@@ -116,17 +116,17 @@ mod tests {
     }
 
     #[test]
-    fn no_tube_has_a_segment_much_longer_than_its_wire_is_thick() {
+    fn no_tube_has_a_segment_longer_than_half_its_wire_is_thick() {
         // The painter sorts a tube by pieces cut at its points, so a long straight segment (a rod's
         // shaft) is sorted as one piece by its middle depth, and a coil wound on it is drawn wrongly
         // over or under it wherever the shaft slopes away from the viewer.
         let (lib, d) = (Library::default_set(), barbed_link_steel());
         for picked in [None, Some(0)] {
             for t in design_scene(&d, &lib, picked).tubes {
-                let step = t.d.max(0.5);
+                let step = (t.d / 2.0).max(0.25);
                 for w in t.pts.windows(2) {
                     let l = ((w[1][0] - w[0][0]).powi(2) + (w[1][1] - w[0][1]).powi(2) + (w[1][2] - w[0][2]).powi(2)).sqrt();
-                    assert!(l <= step + 1e-6, "a {l:.2} mm segment of a {:.2} mm wire", t.d);
+                    assert!(l <= step + 1e-6, "a {l:.2} mm segment of a {:.2} mm wire (more than half its thickness)", t.d);
                 }
             }
         }
