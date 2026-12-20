@@ -245,7 +245,7 @@ impl WirePart {
     /// The straights and arcs of the centre line, and the bends, in wire order. Points that repeat
     /// the one before are skipped, a point in a straight line is no bend, and a radius too big for
     /// the straights either side of it is made smaller.
-    fn layout(&self) -> (Vec<Elem>, Vec<Bend>) {
+    pub(crate) fn layout(&self) -> (Vec<Elem>, Vec<Bend>) {
         // The points, without repeats; each keeps its place in `nodes`.
         let mut pts: Vec<(usize, V3, f64)> = Vec::new();
         for (i, n) in self.nodes.iter().enumerate() {

@@ -9,6 +9,7 @@ pub mod design;
 pub mod edit;
 pub mod history;
 pub mod library;
+pub mod partial;
 pub mod pick;
 pub mod ring;
 pub mod samples;
