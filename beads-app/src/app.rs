@@ -119,6 +119,7 @@ const TABS: [(Tab, &str); 18] = [
     (Tab::WireLab, "Wire Lab"),
 ];
 
+mod lab_assembly;
 mod lab_editor;
 mod lab_panel;
 mod lab_tab;
@@ -510,6 +511,9 @@ pub struct BeadApp {
     lab_tool: lab_editor::LabTool,
     lab_mode: lab_editor::LabMode,
     lab_rev: u64,
+    lab_step: usize,
+    lab_exploded: bool,
+    lab_checks: Option<(u64, Vec<String>)>,
     lab_path: PathBuf,
     lab_saved: String,
     layered: beads_core::layers::Layered,
@@ -674,6 +678,9 @@ impl BeadApp {
             lab_tool: Default::default(),
             lab_mode: Default::default(),
             lab_rev: 0,
+            lab_step: 0,
+            lab_exploded: false,
+            lab_checks: None,
             lab_path: PathBuf::new(),
             lab_saved: String::new(),
             layered: Default::default(),

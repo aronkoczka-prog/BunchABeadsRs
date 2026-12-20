@@ -271,6 +271,7 @@ impl BeadApp {
             ui.separator();
             ui.selectable_value(&mut self.lab_mode, lab_editor::LabMode::Edit, "Szerkesztő");
             ui.selectable_value(&mut self.lab_mode, lab_editor::LabMode::Decompose, "Szétbontás");
+            ui.selectable_value(&mut self.lab_mode, lab_editor::LabMode::Assemble, "Összeszerelés");
             ui.label(RichText::new("A terv magától mentődik (LabDesign.txt).").small());
         });
         if open {
@@ -288,9 +289,16 @@ impl BeadApp {
             self.lab_save_as();
         }
         self.save_lab_autosave(&ctx);
-        if self.lab_mode == lab_editor::LabMode::Edit {
-            self.lab_editor(ui);
-            return;
+        match self.lab_mode {
+            lab_editor::LabMode::Edit => {
+                self.lab_editor(ui);
+                return;
+            }
+            lab_editor::LabMode::Assemble => {
+                self.lab_assembly(ui);
+                return;
+            }
+            lab_editor::LabMode::Decompose => {}
         }
         let key = (self.lab_rev, self.lab_sel, self.lab_end);
         let c = cached_card(&mut self.lab_card, key, || {

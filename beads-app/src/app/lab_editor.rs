@@ -52,6 +52,7 @@ pub(super) enum LabMode {
     #[default]
     Edit,
     Decompose,
+    Assemble,
 }
 
 /// Between a flat view's mm and the pane's pixels.
@@ -489,21 +490,29 @@ impl BeadApp {
     }
 
     /// The editor: the four views, with the parts' list beside them.
+    /// Ctrl+Z undoes, Ctrl+Shift+Z and Ctrl+Y redo, unless a text box has the keyboard.
+    pub(super) fn lab_history_keys(&mut self, ui: &mut egui::Ui) {
+        if ui.ctx().wants_keyboard_input() {
+            return;
+        }
+        let redo_keys = |i: &mut egui::InputState| {
+            i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::Z)
+                || i.consume_key(egui::Modifiers::COMMAND, egui::Key::Y)
+        };
+        if ui.input_mut(redo_keys) {
+            self.lab_redo();
+        } else if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z)) {
+            self.lab_undo();
+        }
+    }
+
     pub(super) fn lab_editor(&mut self, ui: &mut egui::Ui) {
         let avail = ui.available_size();
         let panel_w = 340.0_f32;
         let views_w = (avail.x - panel_w - 16.0).max(200.0);
         (self.lab_sel, self.lab_node) = keep_selection_valid(&self.lab_design, self.lab_sel, self.lab_node);
         if !ui.ctx().wants_keyboard_input() {
-            let redo_keys = |i: &mut egui::InputState| {
-                i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::Z)
-                    || i.consume_key(egui::Modifiers::COMMAND, egui::Key::Y)
-            };
-            if ui.input_mut(redo_keys) {
-                self.lab_redo();
-            } else if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z)) {
-                self.lab_undo();
-            }
+            self.lab_history_keys(ui);
             if ui.input(|i| i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace)) {
                 if let Some(n) = self.lab_node {
                     match delete_picked_node(&mut self.lab_design, &mut self.lab_history, self.lab_sel, n) {

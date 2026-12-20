@@ -42,15 +42,15 @@ pub(super) fn remove_selected(design: &mut Design, history: &mut History, sel: u
 }
 
 /// Watches the widgets of one frame: whether any changed, and keeps the design for undo once per gesture.
-struct Tracker<'a> {
-    changed: bool,
-    gesture: &'a mut Gesture,
-    history: &'a mut History,
-    before: &'a Design,
+pub(super) struct Tracker<'a> {
+    pub(super) changed: bool,
+    pub(super) gesture: &'a mut Gesture,
+    pub(super) history: &'a mut History,
+    pub(super) before: &'a Design,
 }
 
 impl Tracker<'_> {
-    fn seen(&mut self, r: &egui::Response) {
+    pub(super) fn seen(&mut self, r: &egui::Response) {
         if r.changed() {
             self.changed = true;
             self.gesture.changed(r.id, self.history, self.before);
@@ -58,7 +58,7 @@ impl Tracker<'_> {
     }
 
     /// A change made by a click (a choice from a list, a button) rather than a widget's own value.
-    fn discrete(&mut self, id: egui::Id) {
+    pub(super) fn discrete(&mut self, id: egui::Id) {
         self.changed = true;
         self.gesture.changed(id, self.history, self.before);
     }

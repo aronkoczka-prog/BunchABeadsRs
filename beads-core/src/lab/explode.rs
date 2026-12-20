@@ -1,7 +1,6 @@
 //! The drawings of the assembly steps: what is present at a step, wires as far finished as the step
 //! says, optionally pulled apart with an arrow for each part that was moved.
 
-use super::card::WireEnd;
 use super::design::{Design, PartKind};
 use super::library::Library;
 use super::partial::partial_line;
@@ -102,6 +101,7 @@ pub fn auto_explode(design: &mut Design, step: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lab::card::WireEnd;
     use crate::lab::samples::barbed_link_steel;
     use crate::lab::scene::design_scene;
     use crate::lab::steps::{add_step, set_present, Step};
