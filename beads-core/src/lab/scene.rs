@@ -46,6 +46,27 @@ fn dimmed(c: [u8; 3]) -> [u8; 3] {
     [0, 1, 2].map(|i| (c[i] as f64 * 0.45 + grey[i] * 0.55).round() as u8)
 }
 
+/// `pts` with extra points along every segment longer than `step`, so none is longer. The painter
+/// sorts a tube in pieces cut at its points; a long straight piece (a rod's shaft) would be sorted
+/// as one by its middle depth, and a coil wound on it would be drawn wrongly over or under it.
+fn densify(pts: &[[f64; 3]], step: f64) -> Vec<[f64; 3]> {
+    let mut out = Vec::with_capacity(pts.len());
+    for w in pts.windows(2) {
+        out.push(w[0]);
+        let l = ((w[1][0] - w[0][0]).powi(2) + (w[1][1] - w[0][1]).powi(2) + (w[1][2] - w[0][2]).powi(2)).sqrt();
+        // A length that is not a number gives 0 pieces; a huge one is capped.
+        let n = ((l / step).ceil() as usize).min(10_000);
+        for k in 1..n {
+            let t = k as f64 / n as f64;
+            out.push([0, 1, 2].map(|i| w[0][i] + (w[1][i] - w[0][i]) * t));
+        }
+    }
+    if let Some(&last) = pts.last() {
+        out.push(last);
+    }
+    out
+}
+
 /// Every part of the design, placed. With a part `selected`, the others are dimmed.
 pub fn design_scene(design: &Design, lib: &Library, selected: Option<usize>) -> Scene3d {
     let (mut tubes, mut beads) = (Vec::new(), Vec::new());
@@ -55,13 +76,15 @@ pub fn design_scene(design: &Design, lib: &Library, selected: Option<usize>) -> 
         match &part.kind {
             PartKind::Bead(b) => beads.push((part.place.apply([0.0; 3]), b.diameter / 2.0, tint(b.rgb))),
             _ => {
+                let d = part.wire_d().unwrap_or(1.0);
                 let line: Vec<[f64; 3]> = part.centre_line().iter().map(|&p| part.place.apply(p)).collect();
+                let line = densify(&line, d.max(0.5));
                 if line.len() >= 2 {
                     let rgb = part.material().map_or([128; 3], |m| lib.material(m).rgb);
                     tubes.push(Tube {
                         faces: vec![None; line.len()],
                         pts: line,
-                        d: part.wire_d().unwrap_or(1.0),
+                        d,
                         rgb: tint(rgb),
                     });
                 }
@@ -77,6 +100,57 @@ mod tests {
     use crate::lab::bead::BeadPart;
     use crate::lab::design::{Part, PartKind, Placement};
     use crate::lab::samples::barbed_link_steel;
+
+    #[test]
+    fn densify_adds_points_along_long_segments() {
+        let line = densify(&[[0.0, 0.0, 0.0], [10.0, 0.0, 0.0]], 1.0);
+        assert_eq!(line.len(), 11);
+        assert!(line.windows(2).all(|w| (w[1][0] - w[0][0]).abs() <= 1.0 + 1e-9));
+        assert_eq!((line[0], *line.last().unwrap()), ([0.0; 3], [10.0, 0.0, 0.0]));
+        // A segment that is short enough already, and a point that repeats, gain nothing.
+        assert_eq!(densify(&[[0.0; 3], [0.5, 0.0, 0.0], [0.5, 0.0, 0.0]], 1.0).len(), 3);
+        assert!(densify(&[], 1.0).is_empty());
+        // Points that are no use cannot blow it up.
+        assert!(densify(&[[f64::NAN; 3], [1.0; 3]], 1.0).len() <= 3);
+        assert!(densify(&[[0.0; 3], [1e12, 0.0, 0.0]], 1.0).len() < 20_000);
+    }
+
+    #[test]
+    fn no_tube_has_a_segment_much_longer_than_its_wire_is_thick() {
+        // The painter sorts a tube by pieces cut at its points, so a long straight segment (a rod's
+        // shaft) is sorted as one piece by its middle depth, and a coil wound on it is drawn wrongly
+        // over or under it wherever the shaft slopes away from the viewer.
+        let (lib, d) = (Library::default_set(), barbed_link_steel());
+        for picked in [None, Some(0)] {
+            for t in design_scene(&d, &lib, picked).tubes {
+                let step = t.d.max(0.5);
+                for w in t.pts.windows(2) {
+                    let l = ((w[1][0] - w[0][0]).powi(2) + (w[1][1] - w[0][1]).powi(2) + (w[1][2] - w[0][2]).powi(2)).sqrt();
+                    assert!(l <= step + 1e-6, "a {l:.2} mm segment of a {:.2} mm wire", t.d);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_coil_is_drawn_both_in_front_of_the_rod_and_behind_it() {
+        use crate::stone::{Item3d, View3d};
+        let (lib, d) = (Library::default_set(), barbed_link_steel());
+        let scene = design_scene(&d, &lib, Some(0));
+        for view in [View3d { yaw: 0.5, pitch: -0.6 }, View3d { yaw: 1.2, pitch: -0.2 }] {
+            // True for the tan coil wire, false for the grey rod: in the order they are drawn.
+            let order: Vec<bool> = scene
+                .items(view)
+                .iter()
+                .filter_map(|it| match it {
+                    Item3d::Seg { body, .. } => Some(body[0] > body[2]),
+                    _ => None,
+                })
+                .collect();
+            let alternations = order.windows(2).filter(|w| w[0] != w[1]).count();
+            assert!(alternations >= 6, "{view:?}: rod and coil alternate only {alternations} times; the coil does not wind round the rod");
+        }
+    }
 
     #[test]
     fn scene_from_centres_the_parts() {
