@@ -4,6 +4,7 @@
 //! (right or middle button, or Shift and drag). Everything that has a rule to it (what is under the
 //! pointer, how a point moves) is in `beads_core::lab`; this file draws and passes the mouse on.
 
+use super::lab_panel::properties_panel;
 use super::*;
 use beads_core::lab::design::{Design, PartKind};
 use beads_core::lab::edit::{delete_node, insert_node};
@@ -602,13 +603,21 @@ impl BeadApp {
                     ui.selectable_value(&mut self.lab_tool, LabTool::AddPoint, "pontot vesz fel");
                 });
                 ui.separator();
-                ui.label(RichText::new("Alkatrészek").strong());
-                for (i, p) in self.lab_design.parts.iter().enumerate() {
-                    ui.selectable_value(&mut self.lab_sel, i, &p.name);
-                }
-                if self.lab_design.parts.is_empty() {
-                    ui.label(RichText::new("(a terv üres)").weak());
-                }
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    let changed = properties_panel(
+                        ui,
+                        &mut self.lab_design,
+                        &self.lab_lib,
+                        &mut self.lab_sel,
+                        &mut self.lab_node,
+                        &mut self.lab_history,
+                        &mut self.lab_gesture,
+                        &mut self.status,
+                    );
+                    if changed {
+                        self.lab_rev += 1;
+                    }
+                });
             });
         });
     }

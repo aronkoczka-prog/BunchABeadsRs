@@ -120,6 +120,7 @@ const TABS: [(Tab, &str); 18] = [
 ];
 
 mod lab_editor;
+mod lab_panel;
 mod lab_tab;
 mod links_tab;
 
@@ -503,6 +504,7 @@ pub struct BeadApp {
     lab_views: [lab_editor::LabViewState; 3],
     lab_node: Option<usize>,
     lab_drag: Option<lab_editor::DragSession>,
+    lab_gesture: lab_panel::Gesture,
     lab_tool: lab_editor::LabTool,
     lab_mode: lab_editor::LabMode,
     lab_rev: u64,
@@ -665,6 +667,7 @@ impl BeadApp {
             lab_views: [lab_editor::LabViewState::default(); 3],
             lab_node: None,
             lab_drag: None,
+            lab_gesture: Default::default(),
             lab_tool: Default::default(),
             lab_mode: Default::default(),
             lab_rev: 0,

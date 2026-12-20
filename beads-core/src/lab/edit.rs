@@ -68,6 +68,26 @@ pub fn add_part(design: &mut Design, lib: &Library, kind: NewPart) -> usize {
     design.parts.len() - 1
 }
 
+/// Gives a part another material (the index kept inside the library). The wire keeps its diameter
+/// if the new material is sold in it; if not, it takes that material's first one. A bead has no
+/// material, so nothing happens to it.
+pub fn set_material(part: &mut Part, lib: &Library, index: usize) {
+    let index = index.min(lib.materials.len().saturating_sub(1));
+    let (material, d) = match &mut part.kind {
+        PartKind::Wire(w) => (&mut w.material, &mut w.d),
+        PartKind::Coil(c) => (&mut c.material, &mut c.d),
+        PartKind::Ring(r) => (&mut r.material, &mut r.d),
+        PartKind::Bead(_) => return,
+    };
+    *material = index;
+    let diameters = &lib.material(index).diameters_mm;
+    if !diameters.iter().any(|x| (x - *d).abs() < 1e-9) {
+        if let Some(first) = diameters.first() {
+            *d = *first;
+        }
+    }
+}
+
 /// Removes part `index`; false if there is no such part.
 pub fn remove_part(design: &mut Design, index: usize) -> bool {
     if index >= design.parts.len() {
@@ -221,6 +241,33 @@ mod tests {
         assert_eq!(w, before);
         move_node(&mut w, 2, [3.0, 4.0, 5.0]);
         assert_eq!(w.nodes[2].p, [3.0, 4.0, 5.0]);
+    }
+
+    #[test]
+    fn changing_the_material_keeps_a_valid_diameter() {
+        let (lib, mut d) = (Library::default_set(), empty());
+        add_part(&mut d, &lib, NewPart::Wire);
+        let state = |d: &Design| match &d.parts[0].kind {
+            PartKind::Wire(w) => (w.material, w.d),
+            _ => panic!("not a wire"),
+        };
+        // Copper is sold in 1.0 too: the diameter stays.
+        set_material(&mut d.parts[0], &lib, 1);
+        assert_eq!(state(&d), (1, 1.0));
+        // Silver has no 1.5: the diameter falls to its first one.
+        if let PartKind::Wire(w) = &mut d.parts[0].kind {
+            w.d = 1.5;
+        }
+        set_material(&mut d.parts[0], &lib, 3);
+        assert_eq!(state(&d), (3, lib.materials[3].diameters_mm[0]));
+        // An index past the library stays inside it.
+        set_material(&mut d.parts[0], &lib, 99);
+        assert_eq!(state(&d).0, lib.materials.len() - 1);
+        // A bead has no material: nothing happens.
+        add_part(&mut d, &lib, NewPart::Bead);
+        let bead = d.parts[1].clone();
+        set_material(&mut d.parts[1], &lib, 2);
+        assert_eq!(d.parts[1], bead);
     }
 
     #[test]
