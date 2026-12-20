@@ -8,6 +8,7 @@ pub mod coil;
 pub mod design;
 pub mod edit;
 pub mod library;
+pub mod pick;
 pub mod ring;
 pub mod samples;
 pub mod scene;
