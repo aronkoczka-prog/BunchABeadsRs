@@ -94,6 +94,7 @@ pub fn remove_part(design: &mut Design, index: usize) -> bool {
         return false;
     }
     design.parts.remove(index);
+    super::steps::part_removed(design, index);
     true
 }
 
@@ -104,6 +105,7 @@ pub fn move_part(design: &mut Design, from: usize, to: usize) -> bool {
     }
     let part = design.parts.remove(from);
     design.parts.insert(to, part);
+    super::steps::part_moved(design, from, to);
     true
 }
 
