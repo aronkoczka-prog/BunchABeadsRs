@@ -235,6 +235,9 @@ impl BeadApp {
         ui.horizontal(|ui| {
             open |= ui.add(colour_button("Open…", FILE_TAN)).clicked();
             save_as |= ui.add(colour_button("Save As…", FILE_TAN)).clicked();
+            ui.separator();
+            ui.selectable_value(&mut self.lab_mode, lab_editor::LabMode::Edit, "Szerkesztő");
+            ui.selectable_value(&mut self.lab_mode, lab_editor::LabMode::Decompose, "Szétbontás");
             ui.label(RichText::new("A terv magától mentődik (LabDesign.txt).").small());
         });
         if open {
@@ -252,6 +255,10 @@ impl BeadApp {
             self.lab_save_as();
         }
         self.save_lab_autosave(&ctx);
+        if self.lab_mode == lab_editor::LabMode::Edit {
+            self.lab_editor(ui);
+            return;
+        }
         let c = card(&self.lab_design, &self.lab_lib, self.lab_sel, self.lab_end);
         let full = ui.available_size();
         ui.horizontal_top(|ui| {

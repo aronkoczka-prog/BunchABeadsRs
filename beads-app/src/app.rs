@@ -119,6 +119,7 @@ const TABS: [(Tab, &str); 18] = [
     (Tab::WireLab, "Wire Lab"),
 ];
 
+mod lab_editor;
 mod lab_tab;
 mod links_tab;
 
@@ -497,6 +498,12 @@ pub struct BeadApp {
     /// What can be undone in the design, how many changes it has had (to know when to redraw), the
     /// file it is kept in between runs (`LabDesign.txt` next to the settings), and what was last written.
     lab_history: beads_core::lab::history::History,
+    /// Wire Lab editor: how each flat view (top, front, side) is zoomed and moved, the picked point of
+    /// the picked part, what a click does, and which way of looking the tab is in.
+    lab_views: [lab_editor::LabViewState; 3],
+    lab_node: Option<usize>,
+    lab_tool: lab_editor::LabTool,
+    lab_mode: lab_editor::LabMode,
     lab_rev: u64,
     lab_path: PathBuf,
     lab_saved: String,
@@ -654,6 +661,10 @@ impl BeadApp {
             lab_view: View3d { yaw: 0.5, pitch: -0.6 },
             lab_zoom: Zoom3d::FIT,
             lab_history: Default::default(),
+            lab_views: [lab_editor::LabViewState::default(); 3],
+            lab_node: None,
+            lab_tool: Default::default(),
+            lab_mode: Default::default(),
             lab_rev: 0,
             lab_path: PathBuf::new(),
             lab_saved: String::new(),
