@@ -9,6 +9,7 @@ pub mod design;
 pub mod library;
 pub mod ring;
 pub mod samples;
+pub mod scene;
 pub mod vec3;
 pub mod view;
 pub mod wire;

@@ -5,6 +5,7 @@
 use super::*;
 use beads_core::lab::card::{card, ruler_ticks, Card, WireEnd};
 use beads_core::lab::design::{Mark, MarkKind};
+use beads_core::lab::scene::scene_from;
 
 const INK: Color32 = Color32::from_rgb(29, 27, 24);
 const WIRE: Color32 = Color32::from_rgb(181, 101, 29);
@@ -166,42 +167,6 @@ fn paint_strip(painter: &egui::Painter, area: Rect, c: &Card) {
     }
 }
 
-/// The finished part as a picture to turn, fitted round its middle.
-fn card_scene(c: &Card) -> Scene3d {
-    let pts: Vec<[f64; 3]> = c
-        .tubes
-        .iter()
-        .flat_map(|t| t.pts.iter().copied())
-        .chain(c.beads.iter().map(|b| b.0))
-        .collect();
-    let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
-    for p in &pts {
-        for i in 0..3 {
-            lo[i] = lo[i].min(p[i]);
-            hi[i] = hi[i].max(p[i]);
-        }
-    }
-    let centre = if pts.is_empty() {
-        [0.0; 3]
-    } else {
-        [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, (lo[2] + hi[2]) / 2.0]
-    };
-    let reach = pts
-        .iter()
-        .map(|p| ((p[0] - centre[0]).powi(2) + (p[1] - centre[1]).powi(2) + (p[2] - centre[2]).powi(2)).sqrt())
-        .fold(0.0, f64::max)
-        + 3.0;
-    Scene3d {
-        tubes: c.tubes.clone(),
-        beads: c.beads.clone(),
-        centre,
-        shell: [reach, reach, reach, 0.0],
-        fit_radius: Some(reach.max(5.0)),
-        depth_only: true,
-        ..Scene3d::default()
-    }
-}
-
 impl BeadApp {
     pub(super) fn lab_tab(&mut self, ui: &mut egui::Ui) {
         let c = card(&self.lab_design, &self.lab_lib, self.lab_sel, self.lab_end);
@@ -253,7 +218,7 @@ impl BeadApp {
                     zoom_row(ui, &mut self.lab_zoom);
                 });
                 let height = 300.0;
-                let scene = card_scene(&c);
+                let scene = scene_from(c.tubes.clone(), c.beads.clone());
                 ui.columns(2, |cols| {
                     // The straightened wire.
                     let (rect, _) = cols[0].allocate_exact_size(Vec2::new(cols[0].available_width(), height), Sense::hover());
@@ -336,7 +301,7 @@ mod tests {
             egui::CentralPanel::default().show(ctx, |ui| {
                 let (rect, _) = ui.allocate_exact_size(Vec2::new(400.0, 300.0), Sense::hover());
                 paint_strip(&ui.painter_at(rect), rect, c);
-                let scene = card_scene(c);
+                let scene = scene_from(c.tubes.clone(), c.beads.clone());
                 paint_scene(
                     &ui.painter_at(rect),
                     rect,
@@ -359,7 +324,7 @@ mod tests {
         for i in 0..d.parts.len() {
             for end in [WireEnd::Start, WireEnd::End] {
                 let c = card(&d, &lib, i, end);
-                assert!(card_scene(&c).radius().is_finite());
+                assert!(scene_from(c.tubes.clone(), c.beads.clone()).radius().is_finite());
                 draw(&c);
             }
         }
