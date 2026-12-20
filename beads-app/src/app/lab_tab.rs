@@ -1,6 +1,7 @@
 //! The Wire Lab tab (preview): a design taken apart, part by part. Each part shows its wire
 //! straightened with the marks in mm, and beside it the finished part with the same numbers.
-//! Read only for now; the designer's own note is shown but never written by the program.
+//! This is the Szétbontás mode of the Wire Lab tab; the designer's own note is shown here but never
+//! written by the program (it is written in the editor's panel).
 
 use super::*;
 use beads_core::lab::card::{card, ruler_ticks, Card, WireEnd};
@@ -180,6 +181,12 @@ pub(super) fn apply_lab_text(design: &mut Design, history: &mut History, text: &
     true
 }
 
+/// Whether the program-wide keys (Ctrl+Z undoing the necklace design, Ctrl+S saving it, Ctrl+O...) are
+/// live on a tab. Not on Wire Lab: it handles its own Ctrl+Z, Ctrl+Y and Delete.
+pub(super) fn global_shortcuts_active(tab: Tab) -> bool {
+    tab != Tab::WireLab
+}
+
 /// What a card was made for: how many changes the design has had, the part, and the wire end.
 pub(super) type CardKey = (u64, usize, WireEnd);
 
@@ -299,7 +306,7 @@ impl BeadApp {
                 ui.label(
                     RichText::new(
                         "Egy terv alkatrészekre bontva: mindegyiknél a kiegyenesített drót mm-ben, mellette a kész alkatrész, \
-                         ugyanazokkal a számokkal. Most csak a beépített minta látszik; a szerkesztő később jön.",
+                         ugyanazokkal a számokkal. A Szerkesztő módban megrajzolt terv alkatrészei jelennek meg itt.",
                     )
                     .small(),
                 );
@@ -397,7 +404,7 @@ impl BeadApp {
                 }
                 ui.label(RichText::new("A te leírásod ehhez az alkatrészhez:").small());
                 if c.note.is_empty() {
-                    ui.label(RichText::new("(üres; a szerkesztő majd itt hagyja megírni)").weak());
+                    ui.label(RichText::new("(üres; Szerkesztő módban a jobb oldali panelen írhatod meg)").weak());
                 } else {
                     ui.label(&c.note);
                 }
@@ -413,6 +420,18 @@ mod tests {
     use beads_core::lab::history::History;
     use beads_core::lab::library::Library;
     use beads_core::lab::samples::barbed_link_steel;
+
+    #[test]
+    fn the_global_shortcuts_are_off_on_the_lab_tab() {
+        // The lab handles Ctrl+Z, Ctrl+Y and Delete itself; the program-wide table (which undoes the
+        // necklace design, saves it, opens one...) must leave them alone there.
+        assert!(!global_shortcuts_active(Tab::WireLab));
+        for (tab, _) in TABS {
+            if tab != Tab::WireLab {
+                assert!(global_shortcuts_active(tab));
+            }
+        }
+    }
 
     #[test]
     fn the_card_is_recomputed_only_when_the_design_changes() {

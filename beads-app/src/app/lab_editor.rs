@@ -298,12 +298,27 @@ pub(super) struct DragSession {
     part: usize,
     node: usize,
     view: View,
+    /// The fit of the dragged view when the drag began. The view keeps it for the whole drag: if it
+    /// refitted to the design as the point moved, the ground would move under the pointer and the
+    /// point would not follow it.
+    bounds: ((f64, f64), f64),
 }
 
 impl DragSession {
     pub(super) fn start(design: &Design, history: &mut History, part: usize, node: usize, view: View) -> DragSession {
+        let bounds = view_bounds(design, view);
         history.record(design);
-        DragSession { part, node, view }
+        DragSession {
+            part,
+            node,
+            view,
+            bounds,
+        }
+    }
+
+    /// The centre and reach the dragged view was fitted to at the start.
+    pub(super) fn bounds(&self) -> ((f64, f64), f64) {
+        self.bounds
     }
 
     /// The point follows the pointer to `uv` (the view's two coordinates, mm).
@@ -312,6 +327,14 @@ impl DragSession {
             drag_node(p, self.node, self.view, uv);
         }
     }
+}
+
+/// One frame of a drag: the pointer's place in the pane (pixels) becomes mm through the map the drag
+/// began with, and the point goes there. A pointer held still holds the point still.
+pub(super) fn drag_step(design: &mut Design, session: &DragSession, rect: Rect, st: &LabViewState, pointer: Pos2) {
+    let (centre, extent) = session.bounds();
+    let map = PlaneMap::new(rect, st, centre, extent);
+    session.to(design, map.to_mm(pointer));
 }
 
 /// A new point on wire `part` where the pointer is: into the segment under it (its depth following
@@ -513,12 +536,19 @@ impl BeadApp {
                 for (i, (view, rect)) in flat.into_iter().enumerate() {
                     let resp = ui.interact(rect, ui.id().with(("lab_plane", i)), Sense::click_and_drag());
                     let moved_view = plane_input(ui, &resp, rect, &mut self.lab_views[i]);
-                    let (centre, extent) = view_bounds(&self.lab_design, view);
+                    // While a point is dragged in this view the view keeps the fit it had when the drag began.
+                    let (centre, extent) = match &self.lab_drag {
+                        Some(s) if s.view == view => s.bounds(),
+                        _ => view_bounds(&self.lab_design, view),
+                    };
                     let map = PlaneMap::new(rect, &self.lab_views[i], centre, extent);
                     let tol = 8.0 / map.scale as f64; // 8 pixels, in mm
                     let uv = resp.interact_pointer_pos().map(|p| map.to_mm(p));
                     if resp.drag_started_by(egui::PointerButton::Primary) && !moved_view {
-                        if let (Some(uv), Some(part)) = (uv, self.lab_design.parts.get(self.lab_sel)) {
+                        // The point is picked where the button went down, not where the pointer had got to
+                        // when egui noticed it was a drag.
+                        let down = ui.input(|i| i.pointer.press_origin()).map(|p| map.to_mm(p));
+                        if let (Some(uv), Some(part)) = (down, self.lab_design.parts.get(self.lab_sel)) {
                             if let Some(n) = pick_node(part, view, uv, tol) {
                                 self.lab_node = Some(n);
                                 self.lab_drag = Some(DragSession::start(
@@ -531,9 +561,9 @@ impl BeadApp {
                             }
                         }
                     }
-                    if let (Some(session), Some(uv)) = (&self.lab_drag, uv) {
-                        if resp.dragged_by(egui::PointerButton::Primary) && !moved_view {
-                            session.to(&mut self.lab_design, uv);
+                    if let (Some(session), Some(pointer)) = (&self.lab_drag, resp.interact_pointer_pos()) {
+                        if resp.dragged_by(egui::PointerButton::Primary) && !moved_view && session.view == view {
+                            drag_step(&mut self.lab_design, session, rect, &self.lab_views[i], pointer);
                             self.lab_rev += 1;
                         }
                     }
@@ -729,6 +759,34 @@ mod tests {
             PartKind::Wire(w) => w.nodes.iter().map(|n| n.p).collect(),
             _ => panic!("part 0 is not a wire"),
         }
+    }
+
+    #[test]
+    fn a_held_pointer_does_not_make_the_dragged_point_run_away() {
+        let mut d = barbed_link_steel();
+        let mut h = History::default();
+        let session = DragSession::start(&d, &mut h, 0, 1, View::Front);
+        let rect = Rect::from_min_size(Pos2::new(0.0, 0.0), Vec2::new(400.0, 300.0));
+        let st = LabViewState::default();
+        // The pointer sits near the right edge of the pane and is held still for several frames.
+        let pointer = Pos2::new(rect.right() - 10.0, rect.center().y);
+        let mut seen = Vec::new();
+        for _ in 0..8 {
+            drag_step(&mut d, &session, rect, &st, pointer);
+            seen.push(rod_nodes(&d)[1]);
+        }
+        assert!(
+            seen.windows(2).all(|w| w[0] == w[1]),
+            "the point moved on its own: {seen:?}"
+        );
+        // And where the pointer is, the point is.
+        let (centre, extent) = view_bounds(&barbed_link_steel(), View::Front);
+        let uv = PlaneMap::new(rect, &st, centre, extent).to_mm(pointer);
+        assert!(
+            (seen[0][0] - uv.0).abs() < 1e-3 && (seen[0][1] - uv.1).abs() < 1e-3,
+            "{:?} vs {uv:?}",
+            seen[0]
+        );
     }
 
     #[test]

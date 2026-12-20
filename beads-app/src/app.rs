@@ -8003,6 +8003,9 @@ impl BeadApp {
         if ctx.wants_keyboard_input() {
             return; // typing in the Find box
         }
+        if !lab_tab::global_shortcuts_active(self.tab) {
+            return; // the Wire Lab has its own keys
+        }
         use egui::{Key, KeyboardShortcut as K, Modifiers as M};
         let table: [(K, fn() -> Action); 12] = [
             (K::new(M::COMMAND, Key::P), || Action::PrintPdf),
