@@ -180,6 +180,17 @@ pub(super) fn apply_lab_text(design: &mut Design, history: &mut History, text: &
     true
 }
 
+/// What a card was made for: how many changes the design has had, the part, and the wire end.
+pub(super) type CardKey = (u64, usize, WireEnd);
+
+/// The card for `key`, made (by `make`) only when `key` differs from the last one asked for.
+pub(super) fn cached_card(cache: &mut Option<(CardKey, Card)>, key: CardKey, make: impl FnOnce() -> Card) -> &Card {
+    if cache.as_ref().map(|c| c.0) != Some(key) {
+        *cache = Some((key, make()));
+    }
+    &cache.as_ref().expect("a card was just made").1
+}
+
 impl BeadApp {
     /// Opens a saved design.
     pub(super) fn open_lab(&mut self, path: &Path) {
@@ -274,7 +285,11 @@ impl BeadApp {
             self.lab_editor(ui);
             return;
         }
-        let c = card(&self.lab_design, &self.lab_lib, self.lab_sel, self.lab_end);
+        let key = (self.lab_rev, self.lab_sel, self.lab_end);
+        let c = cached_card(&mut self.lab_card, key, || {
+            card(&self.lab_design, &self.lab_lib, key.1, key.2)
+        })
+        .clone();
         let full = ui.available_size();
         ui.horizontal_top(|ui| {
             ui.vertical(|ui| {
@@ -398,6 +413,30 @@ mod tests {
     use beads_core::lab::history::History;
     use beads_core::lab::library::Library;
     use beads_core::lab::samples::barbed_link_steel;
+
+    #[test]
+    fn the_card_is_recomputed_only_when_the_design_changes() {
+        let (lib, design) = (Library::default_set(), barbed_link_steel());
+        let mut cache = None;
+        let made = std::cell::Cell::new(0);
+        let get = |cache: &mut Option<(CardKey, Card)>, key: CardKey| {
+            let name = cached_card(cache, key, || {
+                made.set(made.get() + 1);
+                card(&design, &lib, key.1, key.2)
+            })
+            .name
+            .clone();
+            name
+        };
+        assert_eq!(get(&mut cache, (1, 0, WireEnd::Start)), "Rúd");
+        assert_eq!(get(&mut cache, (1, 0, WireEnd::Start)), "Rúd");
+        assert_eq!(get(&mut cache, (1, 0, WireEnd::Start)), "Rúd");
+        assert_eq!(made.get(), 1, "the same design, part and end: no new card");
+        assert_eq!(get(&mut cache, (2, 0, WireEnd::Start)), "Rúd");
+        assert_eq!(get(&mut cache, (2, 1, WireEnd::Start)), "Tüske-tekercs 1");
+        assert_eq!(get(&mut cache, (2, 1, WireEnd::End)), "Tüske-tekercs 1");
+        assert_eq!(made.get(), 4, "a changed design, part or wire end makes a new card");
+    }
 
     #[test]
     fn opening_a_file_replaces_the_design_and_clears_history() {

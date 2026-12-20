@@ -1,6 +1,6 @@
 # Wire Lab – szabad drótszerkesztő (terv)
 
-Dátum: 2026-12-19. Állapot: jóváhagyásra vár.
+Dátum: 2026-12-19. Állapot: jóváhagyva; az 1. és 2. terv (mag és szétbontás, szerkesztő) kész, a 3. és 4. hátra van.
 
 ## 1. Mi ez és miért
 

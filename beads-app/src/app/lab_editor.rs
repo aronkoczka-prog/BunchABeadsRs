@@ -462,6 +462,7 @@ impl BeadApp {
         if let Some(p) = self.lab_design.parts.get_mut(self.lab_sel) {
             p.clamp(&self.lab_lib);
         }
+        self.lab_rev += 1;
     }
 
     /// The editor: the four views, with the parts' list beside them.
