@@ -2,8 +2,10 @@
 
 use super::design::{Design, MarkKind, PartKind};
 use super::library::Library;
+use super::partial::partial_line;
 use super::scene::densify;
-use super::vec3::{len, sub, V3};
+use super::steps::is_new_in;
+use super::vec3::{cross, dot, len, scale, sub, unit, V3};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Warning {
@@ -130,6 +132,85 @@ pub fn check_shape(design: &Design, lib: &Library) -> Vec<Warning> {
     out
 }
 
+/// Where a coil or ring opens: the centre, the axis, the clear width and the half length along the axis.
+struct Opening {
+    centre: V3,
+    axis: V3,
+    room: f64,
+    half: f64,
+}
+
+fn opening(design: &Design, part: usize) -> Option<Opening> {
+    let p = design.parts.get(part)?;
+    let centre = p.place.apply([0.0; 3]);
+    let axis_of = |local: V3| unit(sub(p.place.apply(local), centre));
+    match &p.kind {
+        PartKind::Coil(c) => Some(Opening {
+            centre,
+            axis: axis_of([1.0, 0.0, 0.0]),
+            room: c.mandrel_d,
+            half: c.turns.max(0.0) * c.pitch / 2.0 + c.d / 2.0,
+        }),
+        PartKind::Ring(r) => Some(Opening {
+            centre,
+            axis: axis_of([0.0, 0.0, 1.0]),
+            room: r.inner_d,
+            half: r.d / 2.0,
+        }),
+        _ => None,
+    }
+}
+
+/// The warnings about the order of the steps: a coil or ring that is new in a step has to go onto
+/// a wire that was already there, sliding on from one of its ends over everything the wire has
+/// finished up to the place it ends up at. The wire is taken as the step before left it.
+pub fn check_steps(design: &Design) -> Vec<Warning> {
+    let mut out = Vec::new();
+    for i in 1..design.steps.len() {
+        for sp in &design.steps[i].parts {
+            if !is_new_in(design, i, sp.part) {
+                continue;
+            }
+            let Some(o) = opening(design, sp.part) else { continue };
+            for sb in &design.steps[i - 1].parts {
+                if !design.steps[i].parts.iter().any(|q| q.part == sb.part) {
+                    continue;
+                }
+                let Some(b) = design.parts.get(sb.part) else { continue };
+                let PartKind::Wire(w) = &b.kind else { continue };
+                let line: Vec<V3> = partial_line(w, sb.done, sb.from)
+                    .iter()
+                    .map(|&q| b.place.apply(q))
+                    .collect();
+                let pts = densify(&line, SAMPLE_MM);
+                let through = pts.iter().position(|q| {
+                    let v = sub(*q, o.centre);
+                    let axial = dot(v, o.axis);
+                    let radial = len(sub(v, scale(o.axis, axial)));
+                    axial.abs() <= o.half && radial < o.room / 2.0 + w.d / 2.0
+                });
+                let Some(k) = through else { continue };
+                // The wire's direction where the part sits, and how wide each end's stretch is about it.
+                let t = unit(sub(pts[(k + 1).min(pts.len() - 1)], pts[k.saturating_sub(1)]));
+                let width =
+                    |range: &[V3]| 2.0 * range.iter().map(|q| len(cross(sub(*q, pts[k]), t))).fold(0.0, f64::max) + w.d;
+                let need = width(&pts[..=k]).min(width(&pts[k..]));
+                if need > o.room + 1e-6 {
+                    out.push(Warning::CannotThread {
+                        step: i,
+                        part: sp.part,
+                        onto: sb.part,
+                        need_mm: need,
+                        room_mm: o.room,
+                    });
+                }
+                break;
+            }
+        }
+    }
+    out
+}
+
 /// A warning as one line of names and measured numbers, never an instruction.
 pub fn describe(w: &Warning, design: &Design) -> String {
     let name = |i: usize| design.parts.get(i).map_or("?".to_string(), |p| p.name.clone());
@@ -164,8 +245,11 @@ pub fn describe(w: &Warning, design: &Design) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lab::card::WireEnd;
     use crate::lab::design::{Part, Placement, WirePart};
+    use crate::lab::edit::{add_part, NewPart};
     use crate::lab::samples::barbed_link_steel;
+    use crate::lab::steps::{add_step, part_state_mut, set_present, Step};
 
     fn wire_part(name: &str, pts: &[V3], origin: V3) -> Part {
         Part {
@@ -253,6 +337,96 @@ mod tests {
         );
         assert!(check_shape(&design_of(vec![bent(0.0)]), &lib).is_empty());
         assert!(check_shape(&design_of(vec![bent(3.0)]), &lib).is_empty());
+    }
+
+    /// The barbed sample with the rod in step 0 (`done0` marks done) and the rod and the first coil
+    /// in step 1 (`done1` marks done).
+    fn rod_then_coil(done0: usize, done1: usize) -> Design {
+        let mut d = barbed_link_steel();
+        d.steps = vec![Step::default()];
+        set_present(&mut d, 0, 0, true);
+        add_step(&mut d);
+        set_present(&mut d, 1, 1, true);
+        for (st, n) in [(0, done0), (1, done1)] {
+            part_state_mut(&mut d, st, 0).unwrap().done = n;
+            part_state_mut(&mut d, st, 0).unwrap().from = WireEnd::Start;
+        }
+        d
+    }
+
+    #[test]
+    fn a_coil_threads_on_a_rod_with_one_end_still_straight() {
+        assert!(check_steps(&rod_then_coil(1, 1)).is_empty());
+    }
+
+    #[test]
+    fn a_coil_cannot_thread_on_a_rod_with_both_eyes_closed() {
+        let w = check_steps(&rod_then_coil(2, 2));
+        assert_eq!(w.len(), 1, "{w:?}");
+        match w[0] {
+            Warning::CannotThread {
+                step: 1,
+                part: 1,
+                onto: 0,
+                need_mm,
+                room_mm,
+            } => assert!(need_mm > room_mm),
+            ref other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_second_eye_may_be_bent_after_the_coil_is_on() {
+        let mut d = rod_then_coil(1, 1);
+        add_step(&mut d);
+        part_state_mut(&mut d, 2, 0).unwrap().done = 2;
+        assert!(check_steps(&d).is_empty());
+    }
+
+    /// A 30 mm rod with an eye at each end, and a ring (inner 3 mm, an eye is about 4.75 mm across) turned to lie across it at
+    /// `x`, `y` mm from the rod; step 0 holds the rod (`done` marks), step 1 adds the ring.
+    fn rod_and_ring(done: usize, at: V3) -> Design {
+        let mut rod = WirePart::new(1.0, 0, &[[0.0; 3], [30.0, 0.0, 0.0]]);
+        let eye = crate::lab::wire::EndFeature::Loop {
+            outer_d: 4.5,
+            plane_deg: 0.0,
+        };
+        rod.start = eye;
+        rod.end = eye;
+        let mut d = design_of(vec![Part {
+            name: "Rúd".into(),
+            kind: PartKind::Wire(rod),
+            note: String::new(),
+            place: Placement::default(),
+        }]);
+        let i = add_part(&mut d, &Library::default_set(), NewPart::Ring);
+        if let PartKind::Ring(r) = &mut d.parts[i].kind {
+            r.inner_d = 3.0;
+        }
+        d.parts[i].place = Placement {
+            origin: at,
+            rot_deg: [0.0, 90.0, 0.0],
+        };
+        d.steps = vec![Step::default()];
+        set_present(&mut d, 0, 0, true);
+        add_step(&mut d);
+        set_present(&mut d, 1, i, true);
+        for st in 0..2 {
+            part_state_mut(&mut d, st, 0).unwrap().done = done;
+        }
+        d
+    }
+
+    #[test]
+    fn a_ring_beside_a_wire_is_no_problem() {
+        assert!(check_steps(&rod_and_ring(2, [15.0, 30.0, 0.0])).is_empty());
+    }
+
+    #[test]
+    fn a_ring_on_a_closed_eye_is_reported_but_on_a_straight_rod_is_not() {
+        assert!(check_steps(&rod_and_ring(0, [15.0, 0.0, 0.0])).is_empty());
+        let w = check_steps(&rod_and_ring(2, [15.0, 0.0, 0.0]));
+        assert_eq!(w.len(), 1, "{w:?}");
     }
 
     #[test]
