@@ -10,6 +10,7 @@ pub mod library;
 pub mod ring;
 pub mod samples;
 pub mod vec3;
+pub mod view;
 pub mod wire;
 
 pub use vec3::V3;

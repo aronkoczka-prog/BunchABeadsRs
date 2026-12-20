@@ -8,7 +8,7 @@ use super::bead::BeadPart;
 use super::coil::CoilPart;
 use super::library::Library;
 use super::ring::RingPart;
-use super::vec3::V3;
+use super::vec3::{add, rotate_about, sub, V3};
 pub use super::wire::{EndFeature, Mark, MarkKind, Node, WirePart};
 use std::f64::consts::TAU;
 
@@ -26,6 +26,34 @@ pub enum PartKind {
 pub struct Placement {
     pub origin: V3,
     pub rot_deg: V3,
+}
+
+impl Placement {
+    /// A point of the part's own frame, put in the design: turned about x, then y, then z, then moved.
+    pub fn apply(&self, p: V3) -> V3 {
+        let mut v = p;
+        for (axis, deg) in [
+            ([1.0, 0.0, 0.0], self.rot_deg[0]),
+            ([0.0, 1.0, 0.0], self.rot_deg[1]),
+            ([0.0, 0.0, 1.0], self.rot_deg[2]),
+        ] {
+            v = rotate_about(v, axis, deg.to_radians());
+        }
+        add(v, self.origin)
+    }
+
+    /// The other way: a point of the design, in the part's own frame.
+    pub fn inverse(&self, p: V3) -> V3 {
+        let mut v = sub(p, self.origin);
+        for (axis, deg) in [
+            ([0.0, 0.0, 1.0], self.rot_deg[2]),
+            ([0.0, 1.0, 0.0], self.rot_deg[1]),
+            ([1.0, 0.0, 0.0], self.rot_deg[0]),
+        ] {
+            v = rotate_about(v, axis, -deg.to_radians());
+        }
+        v
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -460,6 +488,34 @@ mod tests {
                 },
             ],
         }
+    }
+
+    #[test]
+    fn placement_inverse_round_trips() {
+        let pl = Placement {
+            origin: [1.0, 2.0, 3.0],
+            rot_deg: [30.0, -45.0, 70.0],
+        };
+        for p in [
+            [0.0, 0.0, 0.0],
+            [10.0, 0.0, 0.0],
+            [-3.0, 4.0, 5.0],
+            [100.0, -50.0, 25.0],
+            [0.5, 0.5, -0.5],
+        ] {
+            let back = pl.inverse(pl.apply(p));
+            assert!((0..3).all(|i| (back[i] - p[i]).abs() < 1e-9), "{p:?} -> {back:?}");
+        }
+    }
+
+    #[test]
+    fn placement_apply_matches_the_old_place() {
+        let pl = Placement {
+            origin: [1.0, 2.0, 3.0],
+            rot_deg: [0.0, 0.0, 90.0],
+        };
+        let q = pl.apply([10.0, 0.0, 0.0]);
+        assert!((0..3).all(|i| (q[i] - [1.0, 12.0, 3.0][i]).abs() < 1e-9), "{q:?}");
     }
 
     #[test]

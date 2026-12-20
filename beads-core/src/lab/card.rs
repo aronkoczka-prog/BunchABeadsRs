@@ -1,9 +1,9 @@
 //! The decomposition of a part: the straightened wire with its marks in mm, and the finished
 //! part, both numbered the same. This is data to draw; the program writes no instructions.
 
-use super::design::{Design, Mark, MarkKind, Part, PartKind, Placement};
+use super::design::{Design, Mark, MarkKind, Part, PartKind};
 use super::library::Library;
-use super::vec3::{add, rotate_about, V3};
+use super::vec3::V3;
 use crate::stone::Tube;
 
 /// Which end of the wire the marks are measured from.
@@ -55,19 +55,6 @@ pub fn ruler_ticks(length_mm: f64) -> Vec<Tick> {
         .collect()
 }
 
-/// A point of a part in its own frame, put in the design: turned about x, then y, then z, then moved.
-fn place(p: V3, pl: &Placement) -> V3 {
-    let mut v = p;
-    for (axis, deg) in [
-        ([1.0, 0.0, 0.0], pl.rot_deg[0]),
-        ([0.0, 1.0, 0.0], pl.rot_deg[1]),
-        ([0.0, 0.0, 1.0], pl.rot_deg[2]),
-    ] {
-        v = rotate_about(v, axis, deg.to_radians());
-    }
-    add(v, pl.origin)
-}
-
 /// The card of part `index`, its marks measured from `end` of the wire. An index that is not a part
 /// gives an empty card.
 pub fn card(design: &Design, lib: &Library, index: usize, end: WireEnd) -> Card {
@@ -94,9 +81,9 @@ pub fn card(design: &Design, lib: &Library, index: usize, end: WireEnd) -> Card 
         c.material_name = lib.material(m).name.clone();
     }
     match &part.kind {
-        PartKind::Bead(b) => c.beads.push((place([0.0; 3], &part.place), b.diameter / 2.0, b.rgb)),
+        PartKind::Bead(b) => c.beads.push((part.place.apply([0.0; 3]), b.diameter / 2.0, b.rgb)),
         _ => {
-            let line: Vec<V3> = part.centre_line().iter().map(|&p| place(p, &part.place)).collect();
+            let line: Vec<V3> = part.centre_line().iter().map(|&p| part.place.apply(p)).collect();
             if line.len() >= 2 {
                 let rgb = part.material().map_or([128; 3], |m| lib.material(m).rgb);
                 c.tubes.push(Tube {
@@ -120,7 +107,7 @@ impl Card {
             .marks()
             .into_iter()
             .map(|m| {
-                let point = place(part.point_at((m.s + m.s_end) / 2.0), &part.place);
+                let point = part.place.apply(part.point_at((m.s + m.s_end) / 2.0));
                 let (a, b) = (m.s + hold, m.s_end + hold);
                 let m = match end {
                     WireEnd::Start => Mark { s: a, s_end: b, ..m },
