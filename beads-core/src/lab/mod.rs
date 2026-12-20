@@ -4,6 +4,7 @@
 
 pub mod bead;
 pub mod card;
+pub mod checks;
 pub mod coil;
 pub mod design;
 pub mod edit;
